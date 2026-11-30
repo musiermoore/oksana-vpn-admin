@@ -74,19 +74,40 @@ class XrayJsonProfileNormalizer
             }
 
             if (($outbound['streamSettings']['network'] ?? null) === 'xhttp'
-                && is_string($outbound['streamSettings']['xhttpSettings']['extra'] ?? null)
+                && is_array($outbound['streamSettings']['xhttpSettings'] ?? null)
+                && array_key_exists('extra', $outbound['streamSettings']['xhttpSettings'])
             ) {
-                $extra = json_decode($outbound['streamSettings']['xhttpSettings']['extra']);
-
-                if (json_last_error() === JSON_ERROR_NONE && is_object($extra)) {
-                    $outbound['streamSettings']['xhttpSettings']['extra'] = $extra;
-                }
+                $outbound['streamSettings']['xhttpSettings']['extra'] = $this->normalizeXhttpExtra(
+                    $outbound['streamSettings']['xhttpSettings']['extra'] ?? null,
+                );
             }
 
             return $outbound;
         }, $profile['outbounds']);
 
         return $profile;
+    }
+
+    private function normalizeXhttpExtra(mixed $extra): mixed
+    {
+        if (is_string($extra)) {
+            $decoded = json_decode($extra);
+
+            if (json_last_error() === JSON_ERROR_NONE && is_object($decoded)) {
+                $extra = $decoded;
+            }
+        }
+
+        if (is_array($extra) && is_array($extra['headers'] ?? null)) {
+            $extra['headers'] = (object) $extra['headers'];
+        }
+
+        if ($extra instanceof \stdClass && is_array($extra->headers ?? null)) {
+            $extra = clone $extra;
+            $extra->headers = (object) $extra->headers;
+        }
+
+        return $extra;
     }
 
     /**

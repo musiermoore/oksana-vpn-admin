@@ -9,6 +9,7 @@ use App\Models\SubscriptionProfileHealthCheck;
 use App\Models\XrayRouting;
 use App\Services\Subscriptions\Builders\ConnectJsonBuilder;
 use App\Services\Subscriptions\ConnectJsonProfileSettingsProvider;
+use App\Services\Subscriptions\XrayJsonProfileNormalizer;
 use App\Services\Subscriptions\XrayGeodataAssetService;
 
 final class SubscriptionProfileProbe
@@ -22,6 +23,7 @@ final class SubscriptionProfileProbe
         private readonly ConnectJsonBuilder $jsonBuilder,
         private readonly ConnectJsonProfileSettingsProvider $settingsProvider,
         private readonly XrayGeodataAssetService $geodataAssets,
+        private readonly XrayJsonProfileNormalizer $profileNormalizer,
     ) {}
 
     /** @return array{status:string,results:array<string,mixed>,error:?string} */
@@ -63,6 +65,8 @@ final class SubscriptionProfileProbe
         if (! $this->runner->isAvailable()) {
             return $this->unsupported('Xray Core is not installed for subscription probes.');
         }
+
+        $profile = $this->profileNormalizer->normalizeProfile($profile);
 
         return $this->runner->checkGeneratedProfile($profile);
     }

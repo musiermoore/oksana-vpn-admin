@@ -44,7 +44,14 @@ const submitImport = () => importForm.post(props.import_url, {
 const pretty = (value) => JSON.stringify(value ?? {}, null, 2);
 
 const routingItems = computed(() => props.routings?.data ?? []);
-const paginationLinks = computed(() => props.routings?.links ?? []);
+const paginationLinks = computed(() => {
+    const links = props.routings?.links ?? [];
+    return links.map((link, index) => {
+        if (index === 0) return { ...link, label: '←', ariaLabel: 'Предыдущая страница' };
+        if (index === links.length - 1) return { ...link, label: '→', ariaLabel: 'Следующая страница' };
+        return link;
+    });
+});
 
 const subscriptionsLabel = (routing) => {
     const types = routing.subscription_types ?? [];
@@ -147,25 +154,22 @@ const targetLabel = (routing) => {
             </table>
             <div v-if="!routingItems.length" class="empty-state">Правил пока нет.</div>
 
-            <div v-if="paginationLinks.length > 3" class="actions">
-                <template v-for="link in paginationLinks" :key="link.label">
+            <nav v-if="paginationLinks.length > 3" class="actions" aria-label="Страницы правил маршрутизации">
+                <template v-for="(link, index) in paginationLinks" :key="index">
                     <AppButton
-                        v-if="link.url"
+                        v-if="link.url || link.ariaLabel"
                         variant="secondary"
                         :class="{ 'is-active': link.active }"
-                        :href="link.url"
+                        :href="link.url || ''"
+                        :disabled="!link.url"
+                        :aria-label="link.ariaLabel"
+                        :aria-current="link.active ? 'page' : undefined"
                     >
-                        <span v-html="link.label" />
+                        {{ link.label }}
                     </AppButton>
-                    <span
-                        v-else
-                        class="pagination-pill"
-                        :class="{ 'is-active': link.active }"
-                    >
-                        <span v-html="link.label" />
-                    </span>
+                    <span v-else class="pagination-pill">{{ link.label }}</span>
                 </template>
-            </div>
+            </nav>
         </div>
     </section>
 

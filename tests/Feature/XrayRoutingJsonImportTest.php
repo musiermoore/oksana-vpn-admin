@@ -123,8 +123,18 @@ class XrayRoutingJsonImportTest extends TestCase
                 ->has('routings.data', 15)
                 ->where('routings.total', 16)
                 ->where('routings.per_page', 15)
+                ->has('routings.links', 4)
+                ->where('routings.links.0.url', null)
+                ->where('routings.links.3.url', route('xray-routings.index', ['page' => 2]))
                 ->where('routings.data.0.name', 'Routing rule 1')
                 ->where('routings.data.0.links.edit', route('xray-routings.edit', XrayRouting::query()->ordered()->first()))
+            );
+
+        $this->get(route('xray-routings.index', ['page' => 2]))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('routings.links.0.url', route('xray-routings.index', ['page' => 1]))
+                ->where('routings.links.3.url', null)
             );
     }
 

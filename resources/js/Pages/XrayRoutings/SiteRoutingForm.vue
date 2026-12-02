@@ -116,11 +116,9 @@ const save = async () => {
         <p v-if="routing" class="muted">Сохранение обновит маршрут во всех привязанных конфигурациях.</p>
         <label class="field"><span>Название</span><AppInput v-model="draft.name" required maxlength="255" /></label>
         <label class="field"><span>Статус</span><AppCheckbox v-model="draft.is_active" /></label>
-        <div class="actions">
-            <AppButton type="button" :variant="mode === 'visual' ? 'primary' : 'secondary'"
-                :aria-pressed="mode === 'visual'" @click="switchMode('visual')">Конструктор</AppButton>
-            <AppButton type="button" :variant="mode === 'json' ? 'primary' : 'secondary'"
-                :aria-pressed="mode === 'json'" @click="switchMode('json')">JSON</AppButton>
+        <div class="editor-mode" role="group" aria-label="Режим редактирования">
+            <button type="button" :aria-pressed="mode === 'visual'" @click="switchMode('visual')">Конструктор</button>
+            <button type="button" :aria-pressed="mode === 'json'" @click="switchMode('json')">JSON</button>
         </div>
         <div v-if="mode === 'visual'" class="stack">
             <details v-for="(item, index) in entries" :key="item.key" :open="item.expanded" class="routing-rule"
@@ -157,6 +155,38 @@ const save = async () => {
 </template>
 
 <style scoped>
+.editor-mode {
+    display: inline-flex;
+    justify-self: start;
+    align-self: flex-start;
+    gap: 0.15rem;
+    padding: 0.2rem;
+    border: 1px solid var(--border, #b8c7db);
+    border-radius: 9px;
+    background: var(--p-content-hover-background, #eaf0f6);
+}
+
+.editor-mode button {
+    border: 0;
+    border-radius: 6px;
+    padding: 0.45rem 0.8rem;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    font: inherit;
+}
+
+.editor-mode button[aria-pressed="true"] {
+    background: var(--p-content-background, #fff);
+    color: var(--text);
+    box-shadow: 0 1px 3px rgb(15 23 42 / 14%);
+}
+
+.editor-mode button:focus-visible {
+    outline: 2px solid var(--p-primary-color);
+    outline-offset: -2px;
+}
+
 .routing-rule {
     border: 1px solid var(--border, #b8c7db);
     border-radius: 10px;

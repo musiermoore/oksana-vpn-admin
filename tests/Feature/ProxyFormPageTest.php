@@ -9,6 +9,7 @@ use App\Models\Server;
 use App\Models\User;
 use App\Models\XrayInbound;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Collection;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
@@ -109,7 +110,10 @@ class ProxyFormPageTest extends TestCase
                 ->where('inbound_options_by_server.'.$server->id.'.0.label', 'Main inbound · vless · 443 (узел №202)')
                 ->where('proxy.hosts.0.host', 'proxy.example.com')
                 ->where('proxy.hosts.0.proxy_server_id', $server->id)
-                ->where('server_options.0.value', $server->id)
+                ->where('server_options', fn (Collection $options): bool => $options->containsStrict([
+                    'value' => $server->id,
+                    'label' => 'Sweden (SE-1)',
+                ]))
             );
     }
 

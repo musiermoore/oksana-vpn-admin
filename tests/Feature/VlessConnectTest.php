@@ -632,7 +632,7 @@ class VlessConnectTest extends TestCase
         $this->assertSame('direct', data_get($rules, '0.outboundTag'));
     }
 
-    public function test_connect_wl_json_uses_rules_scoped_to_whitelist_subscription(): void
+    public function test_connect_wl_json_uses_the_external_scope_for_external_nodes(): void
     {
         $user = $this->createActiveUser('WL Routing User', '@wl-routing-user', '112237');
 
@@ -659,21 +659,21 @@ class VlessConnectTest extends TestCase
         ]);
 
         XrayRouting::query()->create([
-            'name' => 'Connect direct',
+            'name' => 'Whitelist direct',
             'outbound' => XrayRoutingOutbound::Direct,
-            'subscription_types' => [XrayRouting::SUBSCRIPTION_CONNECT],
+            'subscription_types' => [XrayRouting::SUBSCRIPTION_CONNECT_WL],
             'xray_inbound_ids' => [],
-            'external_subscription_config_ids' => [],
+            'external_subscription_config_ids' => [$externalConfig->id],
             'rules' => [
-                'domain' => ['domain:connect-only.example'],
+                'domain' => ['domain:whitelist-only.example'],
             ],
             'sort_order' => 0,
         ]);
 
         XrayRouting::query()->create([
-            'name' => 'Whitelist blocked',
+            'name' => 'External blocked',
             'outbound' => XrayRoutingOutbound::Blocked,
-            'subscription_types' => [XrayRouting::SUBSCRIPTION_CONNECT_WL],
+            'subscription_types' => [XrayRouting::SUBSCRIPTION_EXTERNAL],
             'xray_inbound_ids' => [],
             'external_subscription_config_ids' => [$externalConfig->id],
             'rules' => [
@@ -693,6 +693,7 @@ class VlessConnectTest extends TestCase
         $rules = data_get($payload, '0.routing.rules');
 
         $this->assertCount(1, $rules);
+        $this->assertSame('field', data_get($rules, '0.type'));
         $this->assertSame(['domain:blocked.example'], data_get($rules, '0.domain'));
         $this->assertSame('block', data_get($rules, '0.outboundTag'));
     }

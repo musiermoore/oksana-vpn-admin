@@ -101,7 +101,7 @@ class ServerEditPageTest extends TestCase
                 ->where('server.connect_items.0.type', 'inbound')
                 ->where('server.connect_items.0.entity_id', $inbound->id)
                 ->where('server.connect_items.1.type', 'proxy')
-                ->where('server.connect_items.1.subtitle', 'proxy.example.com:443 · Inbound #101')
+                ->where('server.connect_items.1.subtitle', 'proxy.example.com:443 · Узел №101')
             );
     }
 

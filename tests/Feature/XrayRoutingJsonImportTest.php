@@ -14,6 +14,7 @@ use App\Models\XrayJsonSetting;
 use App\Models\XrayInbound;
 use App\Models\XrayRouting;
 use App\Models\XrayRoutingGeodata;
+use App\Services\Subscriptions\XrayProfileGeodataAssetResolver;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Crypt;
@@ -238,7 +239,7 @@ class XrayRoutingJsonImportTest extends TestCase
         $this->assertSame('https://cdn.example.com/geosite.dat', data_get($payload, '0.geodata.assets.1.url'));
         $this->assertSame('geosite.dat', data_get($payload, '0.geodata.assets.1.file'));
         $this->assertSame('IPIfNonMatch', data_get($payload, '0.routing.domainStrategy'));
-        $this->assertSame([], data_get($payload, '0.routing.rules'));
+        $this->assertSame(config('connect_json.routing.rules'), data_get($payload, '0.routing.rules'));
         $this->assertStringContainsString('"settings": {}', (string) $response->getContent());
     }
 
@@ -304,6 +305,9 @@ class XrayRoutingJsonImportTest extends TestCase
 
     public function test_partial_managed_geodata_does_not_override_xrays_default_asset_directory(): void
     {
+        Http::fake();
+        $geositeUrl = 'https://assets.example.com/geosite.dat';
+
         XrayJsonSetting::query()->create([
             'name' => 'Geosite only',
             'source' => 'manual_global',
@@ -311,7 +315,7 @@ class XrayRoutingJsonImportTest extends TestCase
                 'last_updated' => '20261016',
                 'assets' => [
                     'geosite' => [
-                        'url' => 'https://assets.example.com/geosite.dat',
+                        'url' => $geositeUrl,
                         'file' => 'geosite.dat',
                         'last_updated' => '20261016',
                         'sha256' => hash('sha256', 'geosite-data'),
@@ -324,10 +328,19 @@ class XrayRoutingJsonImportTest extends TestCase
         File::ensureDirectoryExists(storage_path('app/xray-geodata'));
         file_put_contents(storage_path('app/xray-geodata/geosite.dat'), 'geosite-data');
 
-        $this->assertFalse(app(\App\Services\Subscriptions\XrayProfileGeodataAssetResolver::class)
-            ->hasVerifiedAssets([
-                'routing' => ['rules' => [['type' => 'field', 'ip' => ['geoip:ru']]]],
-            ]));
+        $profile = [
+            'geodata' => ['assets' => [['url' => $geositeUrl, 'file' => 'geosite.dat']]],
+            'routing' => ['rules' => [['type' => 'field', 'domain' => ['geosite:youtube']]]],
+        ];
+        $assets = app(XrayProfileGeodataAssetResolver::class);
+        $preparedAssets = $assets->prepareProfile($profile);
+
+        $this->assertSame(['geosite'], array_keys($preparedAssets));
+        $this->assertTrue($assets->hasVerifiedAssets($profile, $preparedAssets));
+
+        $profile['routing']['rules'][] = ['type' => 'field', 'ip' => ['geoip:ru']];
+        $this->assertFalse($assets->hasVerifiedAssets($profile, $assets->prepareProfile($profile)));
+        Http::assertNothingSent();
     }
 
     public function test_probe_prepares_geodata_assets_selected_for_custom_profiles(): void
@@ -411,7 +424,7 @@ class XrayRoutingJsonImportTest extends TestCase
         $payload = json_decode((string) $response->getContent(), true);
 
         $this->assertArrayNotHasKey('geodata', $payload[0]);
-        $this->assertSame([], data_get($payload, '0.routing.rules'));
+        $this->assertSame(config('connect_json.routing.rules'), data_get($payload, '0.routing.rules'));
     }
 
     public function test_import_uses_cached_geodata_for_same_urls_and_last_updated(): void
@@ -572,7 +585,7 @@ class XrayRoutingJsonImportTest extends TestCase
         $this->assertSame(['domain' => ['domain:clean.test']], $routing->rules);
     }
 
-    public function test_updated_subscription_types_control_generated_json_routing(): void
+    public function test_updating_the_external_scope_applies_the_rule_to_the_whitelist_external_profile(): void
     {
         Http::fake();
 
@@ -594,13 +607,15 @@ class XrayRoutingJsonImportTest extends TestCase
             'name' => $routing->name,
             'description' => $routing->description,
             'outbound' => 'proxy',
-            'subscription_types' => [XrayRouting::SUBSCRIPTION_CONNECT_WL],
+            'subscription_types' => [XrayRouting::SUBSCRIPTION_EXTERNAL],
             'xray_inbound_ids' => [],
             'external_subscription_config_ids' => [$externalConfig->id],
             'rules_json' => json_encode(['domain' => ['geosite:wl-only']], JSON_THROW_ON_ERROR),
             'sort_order' => 1,
             'is_active' => true,
-        ]);
+        ])->assertSessionHasNoErrors()->assertRedirect(route('xray-routings.index'));
+
+        $this->assertSame([XrayRouting::SUBSCRIPTION_EXTERNAL], $routing->refresh()->subscription_types);
 
         $user = $this->createActiveUser();
         $this->createConfig($user);
@@ -727,16 +742,16 @@ class XrayRoutingJsonImportTest extends TestCase
         $payload = json_decode((string) $response->getContent(), true);
 
         $this->assertCount(2, $payload);
-        $ruleSets = collect($payload)
-            ->map(fn (array $profile): array => data_get($profile, 'routing.rules', []))
-            ->all();
+        $ruleSets = collect($payload)->mapWithKeys(fn (array $profile): array => [
+            (string) data_get($profile, 'outbounds.0.settings.vnext.0.users.0.id') => data_get($profile, 'routing.rules'),
+        ]);
 
-        $this->assertContains([[
+        $this->assertSame([[
             'type' => 'field',
             'domain' => ['geosite:first-inbound-only'],
             'outboundTag' => 'proxy',
-        ]], $ruleSets);
-        $this->assertContains([], $ruleSets);
+        ]], $ruleSets->get($firstConfig->uuid));
+        $this->assertSame(config('connect_json.routing.rules'), $ruleSets->get($secondConfig->uuid));
         $this->assertNotSame($firstInbound->id, $secondInbound->id);
     }
 
@@ -863,6 +878,7 @@ class XrayRoutingJsonImportTest extends TestCase
             'filter_pattern' => 'германия',
             'is_active' => true,
             'is_ready' => true,
+            'include_in_main_subscription' => false,
             'include_in_whitelist' => true,
         ]);
 

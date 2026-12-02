@@ -120,6 +120,8 @@ Sensitive areas:
 
 ## 7. Tests
 
+Run tests exclusively in the project's Docker Compose services. Run PHP tests with `docker compose exec app php artisan test` and the configured MySQL test database. Host runs and substitute databases such as SQLite are prohibited. Report a blocker when the configured environment is unavailable.
+
 Behavior changes require new or updated tests.
 
 Minimum expectations:

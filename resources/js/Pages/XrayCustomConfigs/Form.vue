@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useForm } from '@inertiajs/vue3';
 import AppLayout from '../../Layouts/AppLayout.vue';
 import JsonSectionEditor from '../../Shared/JsonSectionEditor.vue';
+import SiteRoutesSection from './SiteRoutesSection.vue';
 
 defineOptions({ layout: AppLayout });
 
@@ -16,6 +17,8 @@ const props = defineProps({
     targets: { type: Object, default: () => ({}) },
     create_dns_url: String,
     create_geodata_url: String,
+    create_site_routing_url: String,
+    site_routings: { type: Array, default: () => [] },
     groups: { type: Array, default: () => [] },
 });
 
@@ -26,7 +29,7 @@ const form = useForm({
     name: initial.name || '', slug: initial.slug || slugify(initial.name), description: initial.description || '', subtitle: initial.subtitle || '',
     dns_settings_id: initial.dns_settings_id || '', geodata_id: initial.geodata_id || '', geodata_by_client: initial.geodata_by_client || { incy: null, happ: null, v2raytun: null, other: null },
     xray_inbound_ids: initial.xray_inbound_ids || [], external_subscription_config_ids: initial.external_subscription_config_ids || [], external_subscription_ids: initial.external_subscription_ids || [],
-    proxy_ids: initial.proxy_ids || [], xray_routing_ids: initial.xray_routing_ids || [], user_ids: initial.user_ids || [],
+    proxy_ids: initial.proxy_ids || [], site_routing_ids: initial.site_routing_ids || [], user_ids: initial.user_ids || [],
     group_id: initial.group_id || '',
     is_active: initial.is_active ?? true, is_public: initial.is_public ?? true, is_free: initial.is_free ?? false, sort_order: initial.sort_order ?? 0,
 });
@@ -49,56 +52,19 @@ const groupMemberCountry = ref('');
 const groupMemberExpandedServers = ref(new Set());
 const groupMemberExpandedSubscriptions = ref(new Set());
 const groupMemberSnapshot = ref(null);
-const splitRouteValues = (value) => String(value || '').split(/[\n,]/).map((item) => item.trim()).filter(Boolean);
-const routeMatchTypes = ['domain', 'ip', 'port', 'network', 'protocol'];
-const normalizeMatchRules = (rules) => {
-    const normalized = rules && typeof rules === 'object' && !Array.isArray(rules) ? { ...rules } : {};
-    const domainRules = normalized.domain;
-    const domains = Array.isArray(domainRules) ? domainRules : splitRouteValues(domainRules);
-    const geoipValues = domains.filter((value) => String(value).startsWith('geoip:'));
-    if (geoipValues.length) {
-        normalized.domain = domains.filter((value) => !String(value).startsWith('geoip:'));
-        normalized.ip = [...(Array.isArray(normalized.ip) ? normalized.ip : splitRouteValues(normalized.ip)), ...geoipValues];
-        if (normalized.domain.length === 0) delete normalized.domain;
-    }
-    return normalized;
+const siteRoutings = ref([...props.site_routings]);
+const updateSiteRouting = (routing) => {
+    const index = siteRoutings.value.findIndex((item) => item.id === routing.id);
+    if (index === -1) siteRoutings.value.unshift(routing);
+    else siteRoutings.value[index] = routing;
 };
-const routeValuesFromRule = (type, value) => {
-    if (type === 'network') {
-        const values = Array.isArray(value) ? value : splitRouteValues(value);
-        return values.includes('tcp') && values.includes('udp') ? 'tcp,udp' : (values[0] || 'tcp,udp');
-    }
-
-    const values = Array.isArray(value) ? value : splitRouteValues(value);
-    return values.map((item) => type === 'domain' ? String(item).replace(/^domain:/, '') : String(item));
-};
-const normalizeRoute = (route, index) => {
-    const routeData = route && typeof route === 'object' && !Array.isArray(route) ? route : {};
-    const rules = normalizeMatchRules(routeData.rules);
-    let matchTypes = routeMatchTypes.filter((type) => Object.hasOwn(rules, type));
-    if (matchTypes.length === 0) matchTypes = [routeData.match_type || 'domain'];
-    const matchValuesByType = Object.fromEntries(matchTypes.map((type) => [type, routeValuesFromRule(type, rules[type] ?? (type === 'network' ? 'tcp,udp' : []))]));
-
-    return {
-        ...routeData,
-        name: routeData.name || `Маршрут ${index + 1}`,
-        match_types: matchTypes,
-        match_values_by_type: matchValuesByType,
-        value_input_by_type: {},
-        add_match_type: routeMatchTypes.find((type) => !matchTypes.includes(type)) || '',
-        target_type: routeData.target_type || 'balancer',
-        target_tag: routeData.target_tag || '',
-        is_active: routeData.is_active ?? true,
-        _menuOpen: false,
-    };
-};
-const routes = ref((Array.isArray(initial.routes) ? initial.routes : []).map(normalizeRoute));
 const dnsOptions = ref([...props.dns_settings]);
 const geodataOptions = ref([...props.geodata]);
 const previewMode = ref('admin');
 const previewClient = ref('other');
 const previewUserId = ref(props.users[0]?.id || '');
 const previewContent = ref(null);
+const previewError = ref('');
 const previewing = ref(false);
 const previewExpanded = ref(true);
 const previewCopied = ref(false);
@@ -109,8 +75,6 @@ const modalForm = ref({});
 const modalError = ref('');
 const editingDnsId = ref(null);
 const hasUnsavedChanges = ref(false);
-const expandedRoutes = ref(new Set(routes.value.length ? [0] : []));
-const draggedRouteIndex = ref(null);
 const localSearch = ref('');
 const localCountry = ref('');
 const proxySearch = ref('');
@@ -136,10 +100,6 @@ const logLevelOptions = [
     { value: 'error', label: 'Ошибка' },
     { value: 'none', label: 'Отключено' },
 ];
-const targetTypeOptions = [{ value: 'balancer', label: 'Группа выходов / балансировщик' }, { value: 'direct', label: 'Напрямую' }, { value: 'block', label: 'Блокировать' }];
-const matchTypeOptions = [{ value: 'domain', label: 'Домены' }, { value: 'ip', label: 'IP-адреса / CIDR' }, { value: 'port', label: 'Порты' }, { value: 'network', label: 'Сети' }, { value: 'protocol', label: 'Протоколы' }];
-const networkOptions = [{ value: 'tcp', label: 'TCP' }, { value: 'udp', label: 'UDP' }, { value: 'tcp,udp', label: 'TCP + UDP' }];
-const routeMatchLabels = { domain: 'Домены', ip: 'IP-адреса / CIDR', port: 'Порты', network: 'Сети', protocol: 'Протоколы' };
 const groupOptions = computed(() => groups.value.map((group) => ({ value: group.tag, label: group.name || group.tag })));
 const strategyLabel = (value) => strategyOptions.find((option) => option.value === value)?.label || value;
 
@@ -294,11 +254,12 @@ const fallbackChain = (group) => {
 const addGroup = () => { groups.value.push({ name: `Group ${groups.value.length + 1}`, tag: groupSlug(`Group ${groups.value.length + 1}`), strategy: 'roundRobin', fallback_group_tag: '', xray_inbound_ids: [], external_subscription_config_ids: [], external_subscription_ids: [], proxy_ids: [], is_active: true, _tagManuallyEdited: false }); expandedGroups.value = new Set([...expandedGroups.value, groups.value.length - 1]); };
 const duplicateGroup = (group, index) => { const copy = JSON.parse(JSON.stringify(group)); copy.name = `${group.name || 'Group'} copy`; copy.tag = groupSlug(copy.name); copy._tagManuallyEdited = false; copy.fallback_group_tag = ''; groups.value.splice(index + 1, 0, copy); expandedGroups.value = new Set([...expandedGroups.value, index + 1]); };
 const removeGroup = (group, index) => {
-    const dependentRoutes = routes.value.some((route) => route.target_tag === group.tag);
+    const dependentRoutes = siteRoutings.value.some((routing) => form.site_routing_ids.includes(routing.id)
+        && routing.routing.rules.some((rule) => rule.balancerTag === group.tag));
     const dependentGroups = groups.value.some((item, itemIndex) => itemIndex !== index && item.fallback_group_tag === group.tag);
-    const dependencyMessage = dependentRoutes || dependentGroups ? ' На эту группу ссылается другой маршрут или группа; эти ссылки будут очищены.' : '';
-    if (!window.confirm(`Удалить группу исходящих подключений «${group.name || group.tag}»?${dependencyMessage}`)) return;
-    routes.value.forEach((route) => { if (route.target_tag === group.tag) route.target_tag = ''; });
+    const routeWarning = dependentRoutes ? ' Проверьте назначения в маршрутах, которые используют эту группу.' : '';
+    const fallbackWarning = dependentGroups ? ' Ссылки на эту резервную группу будут очищены.' : '';
+    if (!window.confirm(`Удалить группу исходящих подключений «${group.name || group.tag}»?${routeWarning}${fallbackWarning}`)) return;
     groups.value.forEach((item) => { if (item.fallback_group_tag === group.tag) item.fallback_group_tag = ''; });
     groups.value.splice(index, 1);
 };
@@ -323,45 +284,8 @@ const toggleAllGroupMembers = (field, members, value) => members.forEach((member
 const toggleMemberServer = (server, value) => server.xray_inbounds.forEach((inbound) => activeGroup.value && toggleGroup(activeGroup.value, 'xray_inbound_ids', inbound.id, value));
 const toggleMemberSubscription = (subscription, value) => activeGroup.value && toggleGroup(activeGroup.value, 'external_subscription_ids', subscription.id, value);
 const buildGroups = () => groups.value.map(({ _tagManuallyEdited, _menuOpen, ...group }, index) => ({ ...group, xray_inbound_ids: group.xray_inbound_ids.filter((id) => checked('xray_inbound_ids', id)), external_subscription_config_ids: [], external_subscription_ids: (group.external_subscription_ids || []).filter((id) => checked('external_subscription_ids', id)), proxy_ids: group.proxy_ids.filter((id) => checked('proxy_ids', id)), sort_order: index }));
-const routeDestinationLabel = (route) => route.target_type === 'balancer' ? (groups.value.find((group) => group.tag === route.target_tag)?.name || 'Группа выходов') : targetTypeOptions.find((option) => option.value === route.target_type)?.label || route.target_type;
-const routeValues = (route, type) => route.match_values_by_type?.[type] || [];
-const routeSummary = (route) => `${route.match_types.map((type) => type === 'network' ? (networkOptions.find((option) => option.value === routeValues(route, type))?.label || 'Сети') : `${routeValues(route, type).length} ${routeMatchLabels[type]}`).join(' + ')} → ${routeDestinationLabel(route)}`;
-const isRouteExpanded = (index) => expandedRoutes.value.has(index);
-const toggleRouteExpanded = (index) => { const next = new Set(expandedRoutes.value); next.has(index) ? next.delete(index) : next.add(index); expandedRoutes.value = next; };
-const dragStartRoute = (index) => { draggedRouteIndex.value = index; };
-const dropRoute = (index) => { if (draggedRouteIndex.value === null || draggedRouteIndex.value === index) return; const [route] = routes.value.splice(draggedRouteIndex.value, 1); routes.value.splice(index, 0, route); draggedRouteIndex.value = null; expandedRoutes.value = new Set(routes.value.map((_, routeIndex) => routeIndex).filter((routeIndex) => routeIndex === index)); };
-const addRouteMatchType = (route) => {
-    const type = route.add_match_type;
-    if (!type || route.match_types.includes(type)) return;
-    route.match_types.push(type);
-    route.match_values_by_type[type] = type === 'network' ? 'tcp,udp' : [];
-    route.add_match_type = routeMatchTypes.find((item) => !route.match_types.includes(item)) || '';
-};
-const changeRouteMatchType = (route, index, type) => {
-    const previousType = route.match_types[index];
-    if (!type || previousType === type || route.match_types.includes(type)) return;
-    route.match_types[index] = type;
-    delete route.match_values_by_type[previousType];
-    route.match_values_by_type[type] = type === 'network' ? 'tcp,udp' : [];
-    route.add_match_type = routeMatchTypes.find((item) => !route.match_types.includes(item)) || '';
-};
-const removeRouteMatchType = (route, type) => {
-    route.match_types = route.match_types.filter((item) => item !== type);
-    delete route.match_values_by_type[type];
-    route.add_match_type = routeMatchTypes.find((item) => !route.match_types.includes(item)) || '';
-};
-const routePlaceholder = (type) => ({ domain: 'Добавить домен…', ip: 'Добавить IP-адрес или CIDR…', port: 'Добавить порт или диапазон…', protocol: 'Добавить протокол…' }[type] || 'Добавить значение…');
-const commitRouteInput = (route, type) => { const values = splitRouteValues(route.value_input_by_type?.[type]); route.match_values_by_type[type] = [...new Set([...routeValues(route, type), ...values])]; route.value_input_by_type[type] = ''; };
-const pasteRouteValues = (route, type, event) => { const values = splitRouteValues(event.clipboardData?.getData('text') || ''); if (values.length > 1) { event.preventDefault(); route.match_values_by_type[type] = [...new Set([...routeValues(route, type), ...values])]; } };
-const removeRouteValue = (route, type, index) => { route.match_values_by_type[type] = routeValues(route, type).filter((_, valueIndex) => valueIndex !== index); };
-const availableRouteMatchOptions = (route) => matchTypeOptions.filter((option) => !route.match_types.includes(option.value));
-const routeMatchOptions = (route, currentType) => matchTypeOptions.filter((option) => option.value === currentType || !route.match_types.includes(option.value));
-const addRoute = () => { routes.value.push(normalizeRoute({ name: `Маршрут ${routes.value.length + 1}`, rules: { domain: [] }, target_type: 'balancer', target_tag: groups.value[0]?.tag || '', is_active: true }, routes.value.length)); routes.value.at(-1).value_input_by_type = {}; expandedRoutes.value = new Set([...expandedRoutes.value, routes.value.length - 1]); };
-const duplicateRoute = (route, index) => { const copy = JSON.parse(JSON.stringify(route)); copy.name = `${route.name || 'Правило'} — копия`; copy.value_input = ''; copy._menuOpen = false; routes.value.splice(index + 1, 0, copy); expandedRoutes.value = new Set([...expandedRoutes.value, index + 1]); };
-const removeRoute = (route, index) => { if (!window.confirm(`Удалить маршрут «${route.name || `Маршрут ${index + 1}`}»?`)) return; routes.value.splice(index, 1); };
-watch([form, settings, baseSettingsJson, groups, routes], () => {
-    hasUnsavedChanges.value = true;
-
+watch([form, settings, baseSettingsJson, groups], () => { hasUnsavedChanges.value = true; }, { deep: true });
+watch([form, settings, baseSettingsJson, groups, siteRoutings], () => {
     if (!previewContent.value) {
         return;
     }
@@ -409,39 +333,7 @@ const buildBaseSettings = () => {
     if (base === null) return null;
     return { ...base, log: { ...(base.log || {}), loglevel: settings.value.loglevel }, routing: { ...(base.routing || {}), domainStrategy: settings.value.domainStrategy } };
 };
-const buildRoutes = () => routes.value.map((route, index) => {
-    const rules = {};
-    for (const type of route.match_types) {
-        const values = routeValues(route, type);
-        if (type === 'network') {
-            if (values) rules.network = values;
-        } else if (values.length) {
-            if (type === 'domain') {
-                const ipValues = values.filter((value) => value.startsWith('geoip:'));
-                const domainValues = values.filter((value) => !value.startsWith('geoip:'));
-                if (domainValues.length) rules.domain = domainValues.map((value) => value.includes(':') ? value : `domain:${value}`);
-                if (ipValues.length) rules.ip = [...(rules.ip || []), ...ipValues];
-            } else {
-                rules[type] = values;
-            }
-        }
-    }
-
-    return { name: route.name, rules, target_type: route.target_type, target_tag: route.target_tag, is_active: route.is_active, sort_order: index };
-});
 const sectionJson = (value) => JSON.stringify(value, null, 2);
-const normalizeRouteFromEditor = (route, index) => {
-    const { type, outboundTag, balancerTag, ...rules } = route || {};
-    const target = String(balancerTag || outboundTag || 'direct');
-    const targetType = balancerTag ? 'balancer' : (['direct', 'block'].includes(target) ? target : 'balancer');
-    return normalizeRoute({
-        name: `Маршрут ${index + 1}`,
-        rules: normalizeMatchRules(rules),
-        target_type: targetType,
-        target_tag: targetType === 'balancer' ? target : '',
-        is_active: true,
-    }, index);
-};
 const parseSection = (value, fallback, onValue) => {
     try {
         const parsed = JSON.parse(value);
@@ -473,20 +365,6 @@ const groupsJson = computed({
         });
     }),
 });
-const routesJson = computed({
-    get: () => sectionJson(buildRoutes().map((route) => ({
-        type: 'field',
-        ...route.rules,
-        ...(route.target_type === 'balancer' ? { balancerTag: route.target_tag } : { outboundTag: route.target_type }),
-    }))),
-    set: (value) => parseSection(value, buildRoutes(), (parsed) => {
-        if (Array.isArray(parsed)) routes.value = parsed.map(normalizeRouteFromEditor);
-    }),
-});
-const routingTemplatesJson = computed({
-    get: () => sectionJson(ids('xray_routing_ids')),
-    set: (value) => parseSection(value, ids('xray_routing_ids'), (parsed) => { if (Array.isArray(parsed)) form.xray_routing_ids = parsed.map(Number).filter(Number.isFinite); }),
-});
 const resourcesJson = computed({
     get: () => sectionJson({ dns_settings_id: form.dns_settings_id || null, geodata_id: form.geodata_id || null, geodata_by_client: form.geodata_by_client }),
     set: (value) => parseSection(value, { dns_settings_id: form.dns_settings_id || null, geodata_id: form.geodata_id || null, geodata_by_client: form.geodata_by_client }, (parsed) => {
@@ -506,17 +384,34 @@ const requestPayload = (baseSettings = buildBaseSettings()) => ({
     external_subscription_config_ids: [],
     base_settings_json: JSON.stringify(baseSettings || {}),
     outbound_groups_json: JSON.stringify(buildGroups()),
-    routes_json: JSON.stringify(buildRoutes()),
 });
 const submit = () => { const baseSettings = buildBaseSettings(); if (baseSettings === null) return; const request = form.transform((data) => ({ ...data, ...requestPayload(baseSettings), dns_settings_id: data.dns_settings_id || null, geodata_id: data.geodata_id || null, geodata_by_client: Object.fromEntries(Object.entries(data.geodata_by_client || {}).map(([key, id]) => [key, id || null])) })); props.method === 'put' ? request.put(props.submit_url) : request.post(props.submit_url); };
 const preview = async () => {
+    const baseSettings = buildBaseSettings();
+    if (baseSettings === null) return;
+
     previewing.value = true;
+    previewError.value = '';
     try {
-        const url = props.config ? `${props.submit_url}/preview` : '/xray-custom-configs/preview';
-        const baseSettings = buildBaseSettings();
-        if (baseSettings === null) return;
-        const response = await fetch(`${url}?app=${encodeURIComponent(previewClient.value)}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '', Accept: 'application/json' }, body: JSON.stringify({ ...form.data(), ...requestPayload(baseSettings), preview_mode: previewMode.value, user_id: previewMode.value === 'user' ? Number(previewUserId.value) : undefined }) });
-        previewContent.value = await response.json();
+        const url = props.method === 'put' ? props.submit_url + '/preview-draft' : '/xray-custom-configs/preview';
+        const response = await fetch(url + '?app=' + encodeURIComponent(previewClient.value), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '', Accept: 'application/json' },
+            body: JSON.stringify({
+                ...form.data(),
+                ...requestPayload(baseSettings),
+                preview_mode: previewMode.value,
+                user_id: previewMode.value === 'user' ? Number(previewUserId.value) : undefined,
+            }),
+        });
+        const payload = await response.json();
+        if (!response.ok) {
+            previewError.value = payload.message || 'Не удалось построить предпросмотр.';
+            return;
+        }
+        previewContent.value = payload;
+    } catch {
+        previewError.value = 'Не удалось построить предпросмотр.';
     } finally {
         previewing.value = false;
     }
@@ -580,9 +475,9 @@ const saveResource = async () => {
 </script>
 
 <template>
-    <Head :title="props.config ? 'Редактирование конфигурации Xray' : 'Создание конфигурации Xray'" />
+    <Head :title="props.method === 'put' ? 'Редактирование конфигурации Xray' : 'Создание конфигурации Xray'" />
     <section class="page-card stack xray-config-form">
-        <div class="page-header"><div><h1>{{ props.config ? 'Редактирование конфигурации Xray' : 'Создание конфигурации Xray' }}</h1></div></div>
+        <div class="page-header"><div><h1>{{ props.method === 'put' ? 'Редактирование конфигурации Xray' : 'Создание конфигурации Xray' }}</h1></div></div>
         <form class="grid grid--two" @submit.prevent="submit">
             <div class="form-section">
                 <h2>Основная информация</h2>
@@ -669,40 +564,25 @@ const saveResource = async () => {
                     <div class="source-list source-list--flat"><label v-for="proxy in visibleProxies" :key="proxy.id" class="source-child-row"><input type="checkbox" :checked="checked('proxy_ids', proxy.id)" @change="toggle('proxy_ids', proxy.id, $event.target.checked)"><span>{{ countryFlag(proxy.server?.name) }} {{ proxy.server?.name || 'Авто' }} · {{ proxy.name }}<small>{{ proxy.is_ready ? 'Доступен' : 'Недоступен' }}</small></span></label><p v-if="visibleProxies.length === 0" class="source-empty">Нет прокси-узлов по заданным условиям.</p></div>
                 </div>
             </div>
-            <JsonSectionEditor v-model="routingTemplatesJson" title="Шаблоны правил маршрутизации" description="Необязательные правила, которые будут включены в эту конфигурацию." :json-editable="false">
-                <div class="routing-list"><label v-for="routing in props.targets.routings || []" :key="routing.id" class="routing-row"><input type="checkbox" :checked="checked('xray_routing_ids', routing.id)" @change="toggle('xray_routing_ids', routing.id, $event.target.checked)"><span><strong>{{ routing.name }}</strong><small>{{ routing.description || 'Шаблон правила маршрутизации.' }}{{ routing.is_active ? '' : ' · Неактивно' }}</small></span></label><p v-if="!(props.targets.routings || []).length" class="source-empty">Нет доступных шаблонов правил маршрутизации.</p></div>
-            </JsonSectionEditor>
             <JsonSectionEditor v-model="groupsJson" title="Группы исходящих подключений" description="Объединяйте серверы, подписки и proxy-ноды в группы с балансировкой и резервными маршрутами.">
-                <div class="groups-section__header"><div></div><AppButton variant="secondary" type="button" @click="addGroup">+ Добавить группу</AppButton></div>
-                <div v-if="groups.length === 0" class="groups-empty">Групп исходящих подключений пока нет. Добавьте группу для создания пула балансировки.</div>
-                <article v-for="(group, index) in groups" :key="index" class="group-card" :class="{ 'group-card--collapsed': !isGroupExpanded(index) }">
-                    <div class="group-card__header"><button type="button" class="group-card__toggle" :aria-expanded="isGroupExpanded(index)" @click="toggleGroupExpanded(index)"><span><strong>{{ group.name || 'Новая группа выходов' }}</strong><small>{{ group.tag }}</small></span><span class="group-card__summary"><b>{{ groupMemberCount(group) }} участников</b><span>{{ strategyLabel(group.strategy) }}</span><span>{{ group.fallback_group_tag ? `Резерв → ${groups.find((item) => item.tag === group.fallback_group_tag)?.name || group.fallback_group_tag}` : 'Резерв не выбран' }}</span></span><span class="source-chevron">{{ isGroupExpanded(index) ? '⌄' : '›' }}</span></button><div class="group-card__menu"><button type="button" aria-label="Действия с группой" @click.stop="group._menuOpen = !group._menuOpen">⋯</button><div v-if="group._menuOpen" class="group-card__menu-popover"><button type="button" @click="duplicateGroup(group, index)">Дублировать группу</button><button type="button" class="is-danger" @click="removeGroup(group, index)">Удалить группу</button></div></div></div>
-                    <div v-if="isGroupExpanded(index)" class="group-card__body">
-                        <div class="grid grid--two"><label class="field"><span>Название группы</span><AppInput v-model="group.name" @input="onGroupNameInput(group)" /></label><label class="field"><span>Метка группы</span><AppInput v-model="group.tag" @input="group._tagManuallyEdited = true" /><small>Создаётся автоматически на основе названия группы.</small></label><label class="field"><span>Стратегия балансировки</span><AppSelect v-model="group.strategy" :options="strategyOptions" /></label><label class="field"><span>Резервная группа</span><AppSelect v-model="group.fallback_group_tag" :options="fallbackOptions(group)" /></label></div>
-                        <p v-if="groupInvalidMemberCount(group)" class="group-warning">{{ groupInvalidMemberWarning(group) }}</p>
-                        <div class="group-members"><h3>Узлы</h3><div class="group-member-type"><div class="group-member-type__header"><strong>Локальные серверы и входящие узлы</strong><span>{{ availableServers.flatMap((server) => groupSelectedInbounds(group, server)).length }} выбрано</span></div><div v-if="availableServers.flatMap((server) => groupSelectedInbounds(group, server)).length" class="group-member-list"><span v-for="inbound in availableServers.flatMap((server) => groupSelectedInbounds(group, server))" :key="`gm-i-${inbound.id}`">{{ countryFlag(availableServers.find((server) => server.xray_inbounds.some((item) => item.id === inbound.id))?.name) }} {{ availableServers.find((server) => server.xray_inbounds.some((item) => item.id === inbound.id))?.name }} · {{ inboundLabel(inbound) }}</span></div><small v-else class="group-member-empty">Локальные серверы и входящие узлы не добавлены.</small></div><div class="group-member-type"><div class="group-member-type__header"><strong>Внешние подписки</strong><span>{{ group.external_subscription_ids.length }} выбрано</span></div><div v-if="availableSubscriptions.filter((subscription) => group.external_subscription_ids.includes(subscription.id)).length" class="group-member-list"><span v-for="subscription in availableSubscriptions.filter((item) => group.external_subscription_ids.includes(item.id))" :key="`gm-s-${subscription.id}`">{{ subscription.name }} · все текущие конфигурации</span></div><small v-else class="group-member-empty">Конфигурации подписки не добавлены.</small></div><div class="group-member-type"><div class="group-member-type__header"><strong>Прокси-узлы</strong><span>{{ groupSelectedProxies(group).length }} выбрано</span></div><div v-if="groupSelectedProxies(group).length" class="group-member-list"><span v-for="proxy in groupSelectedProxies(group)" :key="`gm-p-${proxy.id}`">{{ countryFlag(proxy.server?.name) }} {{ proxy.server?.name || 'Авто' }} · {{ proxy.name }}</span></div><small v-else class="group-member-empty">Прокси-узлы не добавлены.</small></div></div>
-                        <div class="group-card__actions"><AppButton variant="secondary" type="button" @click="openGroupMemberPicker(index)">+ Добавить участников</AppButton><button type="button" class="picker-text-button" @click="openGroupMemberPicker(index)">Настроить состав</button></div><div v-if="group.fallback_group_tag" class="fallback-chain"><strong>Цепочка резервов</strong><span>{{ fallbackChain(group).join(' → ') }}</span></div>
-                    </div>
-                </article>
-            </JsonSectionEditor>
-            <JsonSectionEditor v-model="routesJson" title="Маршруты сайтов" description="Настройте маршрутизацию для доменов, IP-адресов, портов и сетей. Правила применяются сверху вниз.">
-                <div class="routes-section__header"><div></div><AppButton variant="secondary" type="button" @click="addRoute">+ Добавить маршрут</AppButton></div>
-                <div v-if="routes.length === 0" class="routes-empty">Маршрутов сайтов пока нет. Добавьте маршрут, чтобы настроить правила.</div>
-                <article v-for="(route, index) in routes" :key="route" class="route-card" :class="{ 'route-card--collapsed': !isRouteExpanded(index) }" draggable="true" @dragstart="dragStartRoute(index)" @dragover.prevent @drop="dropRoute(index)">
-                    <div class="route-card__header"><span class="route-drag-handle" title="Перетащите, чтобы изменить порядок">⠿</span><button type="button" class="route-card__toggle" :aria-expanded="isRouteExpanded(index)" @click="toggleRouteExpanded(index)"><span class="route-card__title"><b>{{ index + 1 }}</b><strong>{{ route.name || `Маршрут ${index + 1}` }}</strong><small>{{ routeSummary(route) }}</small></span><span class="route-card__status" :class="{ 'is-disabled': !route.is_active }">{{ route.is_active ? 'Включено' : 'Отключено' }}</span><span class="source-chevron">{{ isRouteExpanded(index) ? '⌄' : '›' }}</span></button><div class="group-card__menu"><button type="button" aria-label="Действия с правилом" @click.stop="route._menuOpen = !route._menuOpen">⋯</button><div v-if="route._menuOpen" class="group-card__menu-popover"><button type="button" @click="duplicateRoute(route, index)">Дублировать правило</button><button type="button" class="is-danger" @click="removeRoute(route, index)">Удалить правило</button></div></div></div>
-                    <div v-if="isRouteExpanded(index)" class="route-card__body">
-                        <div class="grid grid--two"><label class="field"><span>Название правила</span><AppInput v-model="route.name" /></label><label class="field route-enabled"><span>Включено</span><AppCheckbox v-model="route.is_active" /></label></div>
-                        <div v-for="(type, matchIndex) in route.match_types" :key="type" class="route-match-condition">
-                            <div class="route-match-condition__header"><label class="field"><span>Тип условия</span><AppSelect :model-value="type" :options="routeMatchOptions(route, type)" @update:model-value="changeRouteMatchType(route, matchIndex, $event)" /></label><button type="button" class="picker-text-button" @click="removeRouteMatchType(route, type)">Удалить условие</button></div>
-                            <label v-if="type === 'network'" class="field"><span>Сеть</span><AppSelect v-model="route.match_values_by_type.network" :options="networkOptions" /></label>
-                            <div v-else class="field"><span>{{ routeMatchLabels[type] }}</span><div class="route-token-input"><span v-for="(value, valueIndex) in routeValues(route, type)" :key="`${value}-${valueIndex}`" class="route-token">{{ value }}<button type="button" aria-label="Удалить значение" @click="removeRouteValue(route, type, valueIndex)">×</button></span><input v-model="route.value_input_by_type[type]" :placeholder="routePlaceholder(type)" @keydown.enter.prevent="commitRouteInput(route, type)" @keydown="$event.key === ',' ? ( $event.preventDefault(), commitRouteInput(route, type) ) : null" @paste="pasteRouteValues(route, type, $event)" @blur="commitRouteInput(route, type)"></div><small>Нажмите Enter, введите запятую или вставьте значения, разделённые запятыми или переносами строк.</small></div>
+                <div class="groups-section">
+                    <div class="groups-section__header"><AppButton variant="secondary" type="button" @click="addGroup">+ Добавить группу</AppButton></div>
+                    <div v-if="groups.length === 0" class="groups-empty">Групп исходящих подключений пока нет. Добавьте группу для создания пула балансировки.</div>
+                    <article v-for="(group, index) in groups" :key="index" class="group-card" :class="{ 'group-card--collapsed': !isGroupExpanded(index) }">
+                        <div class="group-card__header"><button type="button" class="group-card__toggle" :aria-expanded="isGroupExpanded(index)" @click="toggleGroupExpanded(index)"><span><strong>{{ group.name || 'Новая группа выходов' }}</strong><small>{{ group.tag }}</small></span><span class="group-card__summary"><b>{{ groupMemberCount(group) }} участников</b><span>{{ strategyLabel(group.strategy) }}</span><span>{{ group.fallback_group_tag ? `Резерв → ${groups.find((item) => item.tag === group.fallback_group_tag)?.name || group.fallback_group_tag}` : 'Резерв не выбран' }}</span></span><span class="source-chevron">{{ isGroupExpanded(index) ? '⌄' : '›' }}</span></button><div class="group-card__menu"><button type="button" aria-label="Действия с группой" @click.stop="group._menuOpen = !group._menuOpen">⋯</button><div v-if="group._menuOpen" class="group-card__menu-popover"><button type="button" @click="duplicateGroup(group, index)">Дублировать группу</button><button type="button" class="is-danger" @click="removeGroup(group, index)">Удалить группу</button></div></div></div>
+                        <div v-if="isGroupExpanded(index)" class="group-card__body">
+                            <div class="grid grid--two"><label class="field"><span>Название группы</span><AppInput v-model="group.name" @input="onGroupNameInput(group)" /></label><label class="field"><span>Метка группы</span><AppInput v-model="group.tag" @input="group._tagManuallyEdited = true" /><small>Создаётся автоматически на основе названия группы.</small></label><label class="field"><span>Стратегия балансировки</span><AppSelect v-model="group.strategy" :options="strategyOptions" /></label><label class="field"><span>Резервная группа</span><AppSelect v-model="group.fallback_group_tag" :options="fallbackOptions(group)" /></label></div>
+                            <p v-if="groupInvalidMemberCount(group)" class="group-warning">{{ groupInvalidMemberWarning(group) }}</p>
+                            <div class="group-members"><h3>Узлы</h3><div class="group-member-type"><div class="group-member-type__header"><strong>Локальные серверы и входящие узлы</strong><span>{{ availableServers.flatMap((server) => groupSelectedInbounds(group, server)).length }} выбрано</span></div><div v-if="availableServers.flatMap((server) => groupSelectedInbounds(group, server)).length" class="group-member-list"><span v-for="inbound in availableServers.flatMap((server) => groupSelectedInbounds(group, server))" :key="`gm-i-${inbound.id}`">{{ countryFlag(availableServers.find((server) => server.xray_inbounds.some((item) => item.id === inbound.id))?.name) }} {{ availableServers.find((server) => server.xray_inbounds.some((item) => item.id === inbound.id))?.name }} · {{ inboundLabel(inbound) }}</span></div><small v-else class="group-member-empty">Локальные серверы и входящие узлы не добавлены.</small></div><div class="group-member-type"><div class="group-member-type__header"><strong>Внешние подписки</strong><span>{{ group.external_subscription_ids.length }} выбрано</span></div><div v-if="availableSubscriptions.filter((subscription) => group.external_subscription_ids.includes(subscription.id)).length" class="group-member-list"><span v-for="subscription in availableSubscriptions.filter((item) => group.external_subscription_ids.includes(item.id))" :key="`gm-s-${subscription.id}`">{{ subscription.name }} · все текущие конфигурации</span></div><small v-else class="group-member-empty">Конфигурации подписки не добавлены.</small></div><div class="group-member-type"><div class="group-member-type__header"><strong>Прокси-узлы</strong><span>{{ groupSelectedProxies(group).length }} выбрано</span></div><div v-if="groupSelectedProxies(group).length" class="group-member-list"><span v-for="proxy in groupSelectedProxies(group)" :key="`gm-p-${proxy.id}`">{{ countryFlag(proxy.server?.name) }} {{ proxy.server?.name || 'Авто' }} · {{ proxy.name }}</span></div><small v-else class="group-member-empty">Прокси-узлы не добавлены.</small></div></div>
+                            <div class="group-card__actions"><AppButton variant="secondary" type="button" @click="openGroupMemberPicker(index)">+ Добавить участников</AppButton><button type="button" class="picker-text-button" @click="openGroupMemberPicker(index)">Настроить состав</button></div><div v-if="group.fallback_group_tag" class="fallback-chain"><strong>Цепочка резервов</strong><span>{{ fallbackChain(group).join(' → ') }}</span></div>
                         </div>
-                        <div class="route-match-add"><AppSelect v-model="route.add_match_type" :options="availableRouteMatchOptions(route)" placeholder="Добавить тип условия" /><AppButton variant="secondary" type="button" :disabled="!route.add_match_type" @click="addRouteMatchType(route)">+ Добавить условие</AppButton></div>
-                        <small>Для применения правила должны совпасть все его условия.</small>
-                        <div class="grid grid--two"><label class="field"><span>Направить через</span><AppSelect v-model="route.target_type" :options="targetTypeOptions" /></label><label v-if="route.target_type === 'balancer'" class="field"><span>Группа назначения</span><AppSelect v-model="route.target_tag" :options="groupOptions" /><small>{{ groups.find((group) => group.tag === route.target_tag)?.tag || 'Выберите группу выходов.' }}</small></label></div>
-                    </div>
-                </article>
+                    </article>
+                </div>
             </JsonSectionEditor>
+            <SiteRoutesSection v-model="form.site_routing_ids" :routings="siteRoutings"
+                :create-url="props.create_site_routing_url"
+                :error="form.errors.site_routing_ids || form.errors['site_routing_ids.0']"
+                @saved="updateSiteRouting" />
             <div class="config-form-footer"><span :class="{ 'is-dirty': hasUnsavedChanges }">{{ hasUnsavedChanges ? 'Есть несохранённые изменения' : 'Все изменения сохранены' }}</span><div class="actions"><button type="button" class="footer-cancel" @click="cancelEditing">Отмена</button><AppButton type="submit" :disabled="form.processing">Сохранить конфигурацию</AppButton></div></div>
         </form>
         <div v-if="activeGroup" class="group-member-modal" @click.self="closeGroupMemberPicker">
@@ -737,6 +617,7 @@ const saveResource = async () => {
                 <AppButton variant="secondary" type="button" :disabled="previewing" @click="preview">{{ previewing ? 'Загрузка…' : 'Предпросмотр JSON' }}</AppButton>
                 <AppButton v-if="previewContent" variant="secondary" type="button" @click="copyPreview">{{ previewCopied ? 'Скопировано' : 'Копировать JSON' }}</AppButton>
             </div>
+            <p v-if="previewError" class="form-error" role="alert">{{ previewError }}</p>
             <pre v-if="previewContent" class="preview-json">{{ previewJson }}</pre>
         </div>
     </section>
@@ -865,8 +746,7 @@ const saveResource = async () => {
 .source-section__header,
 .source-picker__header,
 .source-actions,
-.source-parent-row,
-.routing-row {
+.source-parent-row {
     display: flex;
     align-items: center;
     gap: 0.75rem;
@@ -952,8 +832,7 @@ const saveResource = async () => {
 }
 
 .source-parent-row > input,
-.source-child-row > input,
-.routing-row > input {
+.source-child-row > input {
     flex: 0 0 auto;
 }
 
@@ -997,26 +876,22 @@ const saveResource = async () => {
     margin: 0 0 0.5rem 2rem;
 }
 
-.source-child-row,
-.routing-row {
+.source-child-row {
     min-height: 2.25rem;
     padding: 0.35rem 0.5rem;
     border-radius: 8px;
     color: var(--text);
 }
 
-.source-child-row:hover,
-.routing-row:hover {
+.source-child-row:hover {
     background: rgba(226, 232, 240, 0.55);
 }
 
-.source-child-row > span,
-.routing-row > span {
+.source-child-row > span {
     min-width: 0;
 }
 
-.source-child-row small,
-.routing-row small {
+.source-child-row small {
     display: block;
     margin-top: 0.15rem;
     color: var(--muted);
@@ -1028,18 +903,6 @@ const saveResource = async () => {
     padding: 0.75rem 0.5rem;
     color: var(--muted);
     font-size: 0.9rem;
-}
-
-.routing-templates {
-    padding-bottom: 0;
-}
-
-.routing-list {
-    display: grid;
-    gap: 0.2rem;
-    padding: 0.5rem;
-    border: 1px solid var(--border, rgba(184, 199, 219, 0.72));
-    border-radius: 14px;
 }
 
 @media (max-width: 700px) {
@@ -1056,25 +919,21 @@ const saveResource = async () => {
 }
 
 .groups-section {
-    grid-column: 1 / -1;
     display: grid;
     gap: 1rem;
-    padding-top: 1.5rem;
 }
 
 .groups-section__header {
     display: flex;
     align-items: flex-start;
-    justify-content: space-between;
+    justify-content: flex-end;
     gap: 1rem;
 }
 
-.groups-section__header h2,
 .group-members h3 {
     margin: 0;
 }
 
-.groups-section__header p,
 .group-member-modal__header p {
     max-width: 48rem;
     margin: 0.3rem 0 0;
@@ -1336,181 +1195,6 @@ const saveResource = async () => {
     align-content: start;
 }
 
-.routes-section {
-    grid-column: 1 / -1;
-    display: grid;
-    gap: 1rem;
-    padding-top: 1.5rem;
-}
-
-.routes-section__header {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 1rem;
-}
-
-.routes-section__header h2 {
-    margin: 0;
-}
-
-.routes-section__header p {
-    margin: 0.3rem 0 0;
-    color: var(--muted);
-}
-
-.routes-empty {
-    color: var(--muted);
-}
-
-.route-card {
-    display: grid;
-    border: 1px solid var(--border, rgba(184, 199, 219, 0.72));
-    border-radius: 14px;
-    background: #fff;
-}
-
-.route-card__header {
-    display: flex;
-    align-items: center;
-    min-width: 0;
-}
-
-.route-drag-handle {
-    padding: 0 0.4rem 0 1rem;
-    color: var(--muted);
-    cursor: grab;
-    user-select: none;
-}
-
-.route-card__toggle {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.85rem;
-    min-width: 0;
-    flex: 1;
-    border: 0;
-    padding: 0.9rem 0;
-    background: transparent;
-    color: var(--text);
-    text-align: left;
-    font: inherit;
-    cursor: pointer;
-}
-
-.route-card__title {
-    display: grid;
-    grid-template-columns: 1.5rem minmax(8rem, auto) minmax(0, 1fr);
-    align-items: baseline;
-    gap: 0.65rem;
-    min-width: 0;
-}
-
-.route-card__title b {
-    color: var(--muted);
-}
-
-.route-card__title strong,
-.route-card__title small {
-    overflow-wrap: anywhere;
-}
-
-.route-card__title small {
-    color: var(--muted);
-}
-
-.route-card__status {
-    color: var(--success, #15803d);
-    font-size: 0.86rem;
-    white-space: nowrap;
-}
-
-.route-card__status.is-disabled {
-    color: var(--muted);
-}
-
-.route-card__body {
-    display: grid;
-    gap: 1rem;
-    padding: 0 1rem 1rem 3rem;
-}
-
-.route-match-condition {
-    display: grid;
-    gap: 0.65rem;
-    padding: 0.85rem;
-    border: 1px solid var(--border, rgba(184, 199, 219, 0.55));
-    border-radius: 12px;
-}
-
-.route-match-condition__header,
-.route-match-add {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.75rem;
-}
-
-.route-match-condition__header .field {
-    flex: 1;
-}
-
-.route-match-add > :deep(.p-select) {
-    flex: 1;
-}
-
-.route-enabled {
-    align-content: start;
-}
-
-.route-token-input {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.35rem;
-    min-height: 44px;
-    padding: 0.35rem 0.55rem;
-    border: 1px solid var(--border-strong);
-    border-radius: 12px;
-    background: #fff;
-}
-
-.route-token-input:focus-within {
-    border-color: color-mix(in srgb, var(--primary) 65%, white);
-    box-shadow: 0 0 0 0.2rem rgba(31, 79, 209, 0.14);
-}
-
-.route-token {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.3rem;
-    max-width: 100%;
-    padding: 0.25rem 0.45rem;
-    border-radius: 6px;
-    background: #eff6ff;
-    color: var(--text);
-    font-size: 0.88rem;
-    overflow-wrap: anywhere;
-}
-
-.route-token button {
-    border: 0;
-    padding: 0;
-    background: transparent;
-    color: var(--muted);
-    cursor: pointer;
-}
-
-.route-token-input input {
-    flex: 1 1 12rem;
-    min-width: 8rem;
-    min-height: 30px !important;
-    padding: 0.25rem !important;
-    border: 0 !important;
-    box-shadow: none !important;
-}
-
 .config-form-footer {
     grid-column: 1 / -1;
     display: flex;
@@ -1607,22 +1291,10 @@ const saveResource = async () => {
 }
 
 @media (max-width: 700px) {
-    .routes-section__header,
     .config-form-footer {
         align-items: flex-start;
         flex-direction: column;
     }
 
-    .route-card__title {
-        grid-template-columns: 1.5rem minmax(0, 1fr);
-    }
-
-    .route-card__title small {
-        grid-column: 2;
-    }
-
-    .route-card__body {
-        padding-left: 1rem;
-    }
 }
 </style>

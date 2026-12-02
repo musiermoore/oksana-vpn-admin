@@ -7,6 +7,7 @@ const props = defineProps({
     modelValue: { type: String, required: true },
     error: { type: String, default: '' },
     jsonEditable: { type: Boolean, default: true },
+    jsonReadonly: { type: Boolean, default: false },
 });
 
 const emit = defineEmits(['update:modelValue']);
@@ -27,12 +28,13 @@ const toggleMode = () => {
                 <h2>{{ title }}</h2>
                 <p v-if="description">{{ description }}</p>
             </div>
-            <AppButton v-if="jsonEditable" variant="secondary" type="button" @click="toggleMode">
-                {{ jsonMode ? 'Открыть конструктор' : 'Редактировать JSON' }}
+            <AppButton v-if="jsonEditable || jsonReadonly" variant="secondary" type="button" @click="toggleMode">
+                {{ jsonMode ? (jsonReadonly ? 'К списку' : 'Открыть конструктор') : (jsonReadonly ? 'Посмотреть JSON' : 'Редактировать JSON') }}
             </AppButton>
         </div>
 
-        <AppTextarea v-if="jsonMode" :model-value="jsonValue" rows="12" spellcheck="false" @update:model-value="updateJson" />
+        <pre v-if="jsonMode && jsonReadonly" class="json-section__preview">{{ modelValue }}</pre>
+        <AppTextarea v-else-if="jsonMode" :model-value="jsonValue" rows="12" spellcheck="false" @update:model-value="updateJson" />
         <div v-else class="json-section__builder">
             <slot />
         </div>
@@ -60,5 +62,12 @@ const toggleMode = () => {
 
 .json-section__header p {
     margin-top: 0.35rem;
+}
+
+.json-section__preview {
+    margin: 0;
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
 }
 </style>

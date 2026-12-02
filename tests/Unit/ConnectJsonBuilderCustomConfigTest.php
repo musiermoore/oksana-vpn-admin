@@ -7,7 +7,6 @@ namespace Tests\Unit;
 use App\DTOs\Subscription\NormalizedNode;
 use App\Models\XrayCustomConfig;
 use App\Models\XrayCustomConfigOutboundGroup;
-use App\Models\XrayCustomConfigRoute;
 use App\Models\XrayCustomConfigGeodata;
 use App\Models\XrayJsonSetting;
 use App\Models\XrayRouting;
@@ -15,6 +14,7 @@ use App\Models\XrayRoutingDnsSettings;
 use App\Models\XrayRoutingGeodata;
 use App\Services\Subscriptions\Builders\ConnectJsonBuilder;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -71,7 +71,48 @@ class ConnectJsonBuilderCustomConfigTest extends TestCase
         $this->assertSame('geosite.dat', data_get($profiles, '0.geodata.assets.0.file'));
         $this->assertSame('https://assets.example/geoip.dat', data_get($profiles, '0.geodata.assets.1.url'));
         $this->assertSame('geoip.dat', data_get($profiles, '0.geodata.assets.1.file'));
-        $this->assertSame('geoip:ru', data_get($profiles, '0.routing.rules.0.ip.0'));
+        $this->assertSame('geoip:private', data_get($profiles, '0.routing.rules.0.ip.0'));
+    }
+
+    public function test_explicit_site_routes_use_existing_proxy_tag_in_a_stored_external_profile(): void
+    {
+        $routing = XrayRouting::query()->create([
+            'name' => 'Shared sites',
+            'is_active' => true,
+            'rules' => [
+                ['domain' => ['domain:ozon.ru'], 'outboundTag' => 'direct'],
+                ['domain' => ['geosite:ads'], 'outboundTag' => 'block'],
+                ['network' => 'tcp,udp', 'outboundTag' => 'proxy'],
+            ],
+        ]);
+        $config = XrayCustomConfig::query()->create([
+            'name' => 'External sites',
+            'slug' => 'external-sites',
+            'external_subscription_ids' => [20],
+        ]);
+        $config->siteRoutings()->attach($routing, ['sort_order' => 0]);
+        $node = new NormalizedNode(
+            id: 'external-json',
+            serverName: 'External JSON',
+            sortGroupOrder: 0,
+            sortItemOrder: 0,
+            protocol: 'vless',
+            transport: 'tcp',
+            uri: 'vless://11111111-1111-1111-1111-111111111111@external.example.com:443?type=tcp#External',
+            serverId: 1,
+            configId: 1,
+            sourceType: 'external_subscription',
+            sortServerName: 'external json',
+            meta: [
+                'external_subscription_id' => 20,
+                'json_profile' => ['outbounds' => [['protocol' => 'vless', 'tag' => 'upstream-vless']]],
+            ],
+        );
+
+        $profile = json_decode(app(ConnectJsonBuilder::class)->buildForCustomConfig([$node], $config)->content, true, 512, JSON_THROW_ON_ERROR)[0];
+
+        $this->assertSame(['upstream-vless', 'direct', 'block'], array_column($profile['outbounds'], 'tag'));
+        $this->assertSame(['direct', 'block', 'upstream-vless'], array_column($profile['routing']['rules'], 'outboundTag'));
     }
 
     public function test_grouped_custom_config_builds_balancers_routes_fallback_and_direct_default(): void
@@ -95,12 +136,7 @@ class ConnectJsonBuilderCustomConfigTest extends TestCase
         ]);
         $primary->setRelation('fallbackGroup', $fallback);
 
-        $config = new XrayCustomConfig([
-            'name' => 'Auto',
-            'base_settings' => [],
-            'xray_routing_ids' => [1],
-        ]);
-        XrayRouting::query()->create([
+        $routing = XrayRouting::query()->create([
             'name' => 'Whitelist',
             'outbound' => 'direct',
             'subscription_types' => ['connect'],
@@ -108,6 +144,32 @@ class ConnectJsonBuilderCustomConfigTest extends TestCase
             'rules' => ['domain' => ['domain:example.ru']],
             'is_active' => true,
         ]);
+        $config = XrayCustomConfig::query()->create(['name' => 'Auto', 'slug' => 'auto', 'base_settings' => []]);
+        DB::table('xray_custom_configs')->where('id', $config->id)
+            ->update(['xray_routing_ids' => json_encode([$routing->id, 99999], JSON_THROW_ON_ERROR)]);
+        DB::table('xray_custom_config_routes')->insert([
+            [
+                'xray_custom_config_id' => $config->id,
+                'name' => 'Catch-all',
+                'rules' => '{"network":["tcp","udp"]}',
+                'target_type' => 'balancer',
+                'target_tag' => 'germany',
+                'sort_order' => 2,
+                'is_active' => true,
+            ],
+            [
+                'xray_custom_config_id' => $config->id,
+                'name' => 'ChatGPT',
+                'rules' => '{"domain":["domain:chatgpt.com"]}',
+                'target_type' => 'balancer',
+                'target_tag' => 'germany',
+                'sort_order' => 1,
+                'is_active' => true,
+            ],
+        ]);
+        (require database_path('migrations/2026_12_02_120100_backfill_shared_xray_routes.php'))->up();
+        $this->assertSame(['Whitelist', 'ChatGPT', 'Catch-all'], $config->siteRoutings->pluck('name')->all());
+
         $config->setRelation('dnsSettings', new XrayRoutingDnsSettings([
             'servers' => ['8.8.8.8', '1.1.1.1'],
             'query_strategy' => 'UseIPv4',
@@ -129,21 +191,6 @@ class ConnectJsonBuilderCustomConfigTest extends TestCase
             new XrayCustomConfigGeodata(['client_key' => 'happ', 'geodata_id' => $happGeodata->id]),
         ]));
         $config->setRelation('outboundGroups', new Collection([$primary, $fallback]));
-        $config->setRelation('routes', new Collection([
-            new XrayCustomConfigRoute([
-                'rules' => ['domain' => ['domain:chatgpt.com']],
-                'target_type' => 'balancer',
-                'target_tag' => 'germany',
-                'is_active' => true,
-            ]),
-            new XrayCustomConfigRoute([
-                'rules' => ['network' => ['tcp', 'udp']],
-                'target_type' => 'balancer',
-                'target_tag' => 'germany',
-                'is_active' => true,
-            ]),
-        ]));
-
         $node = new NormalizedNode(
             id: 'node-1',
             serverName: 'Germany 1',
@@ -187,6 +234,7 @@ class ConnectJsonBuilderCustomConfigTest extends TestCase
         $this->assertSame('germany-fallback-loop', data_get($profile, 'routing.balancers.0.fallbackTag'));
         $this->assertSame('domain:example.ru', data_get($profile, 'routing.rules.1.domain.0'));
         $this->assertSame('direct', data_get($profile, 'routing.rules.1.outboundTag'));
+        $this->assertSame('domain:chatgpt.com', data_get($profile, 'routing.rules.2.domain.0'));
         $this->assertSame('germany', data_get($profile, 'routing.rules.2.balancerTag'));
         $this->assertSame('tcp,udp', data_get($profile, 'routing.rules.3.network'));
         $this->assertSame('germany', data_get($profile, 'routing.rules.3.balancerTag'));

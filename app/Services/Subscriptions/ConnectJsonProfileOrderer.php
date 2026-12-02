@@ -41,7 +41,7 @@ final class ConnectJsonProfileOrderer
                     ->orWhereHas('userAssignments', fn ($assignmentQuery) => $assignmentQuery->where('user_id', $user->id));
             }))
             ->ordered()
-            ->with(['dnsSettings', 'geodata', 'clientGeodata', 'outboundGroups.fallbackGroup', 'routes', 'configGroups'])
+            ->with(['dnsSettings', 'geodata', 'clientGeodata', 'outboundGroups.fallbackGroup', 'siteRoutings', 'configGroups'])
             ->get();
 
         $entries = collect($this->buildBaseProfileEntries($builder, $nodes, $subscriptionType, $includeConfigGroup))

@@ -48,6 +48,7 @@ For subscription, billing, access, `/connect`, trial, renewal, gift code, or min
 
 ## Testing Rules
 
+- Run tests only in the project's Docker Compose services. Run PHP tests in `app` with the configured MySQL test database. Never run tests on the host or switch to SQLite or another substitute database. If the Docker test environment is unavailable, report the blocker.
 - Behavior changes need tests or updated tests.
 - Billing, subscription, connect, mini-app, command, job, and listener flows require coverage.
 

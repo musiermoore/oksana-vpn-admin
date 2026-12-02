@@ -13,10 +13,9 @@ class XrayCustomConfigData extends Data
      * @param  array<int, int>  $external_subscription_config_ids
      * @param  array<int, int>  $external_subscription_ids
      * @param  array<int, int>  $proxy_ids
-     * @param  array<int, int>  $xray_routing_ids
+     * @param  array<int, int>  $site_routing_ids
      * @param  array<string, mixed>  $base_settings
      * @param  array<int, array<string, mixed>>  $outbound_groups
-     * @param  array<int, array<string, mixed>>  $routes
      * @param  array<int, int>  $user_ids
      */
     public function __construct(
@@ -31,10 +30,9 @@ class XrayCustomConfigData extends Data
         public array $external_subscription_config_ids,
         public array $external_subscription_ids,
         public array $proxy_ids,
-        public array $xray_routing_ids,
+        public array $site_routing_ids,
         public array $base_settings,
         public array $outbound_groups,
-        public array $routes,
         public array $user_ids,
         public bool $is_active,
         public bool $is_public,

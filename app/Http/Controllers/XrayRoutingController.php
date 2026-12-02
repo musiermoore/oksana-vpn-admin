@@ -29,6 +29,7 @@ class XrayRoutingController extends Controller
             ->first();
 
         $routings = XrayRouting::query()
+            ->managed()
             ->ordered()
             ->paginate(15)
             ->withQueryString();
@@ -77,7 +78,7 @@ class XrayRoutingController extends Controller
             ...$this->formProps(),
             'submit_url' => route('xray-routings.store'),
             'routing' => [
-                'sort_order' => XrayRouting::query()->count(),
+                'sort_order' => XrayRouting::query()->managed()->count(),
             ],
         ]);
     }
@@ -87,21 +88,7 @@ class XrayRoutingController extends Controller
         /** @var XrayRoutingData $data */
         $data = $request->toDto();
 
-        XrayRouting::query()->create([
-            'name' => $data->name,
-            'description' => $data->description,
-            'source' => 'manual',
-            'source_key' => null,
-            'outbound' => $data->outbound,
-            'subscription_types' => $data->subscription_types,
-            'xray_inbound_ids' => $data->xray_inbound_ids,
-            'external_subscription_config_ids' => $data->external_subscription_config_ids,
-            'proxy_ids' => $data->proxy_ids,
-            'is_global' => $data->is_global,
-            'rules' => $data->rules,
-            'sort_order' => $data->sort_order,
-            'is_active' => $data->is_active,
-        ]);
+        XrayRouting::query()->create([...$data->toArray(), 'source' => 'manual']);
 
         return redirect()
             ->route('xray-routings.index')
@@ -110,6 +97,8 @@ class XrayRoutingController extends Controller
 
     public function edit(XrayRouting $xrayRouting)
     {
+        abort_if($xrayRouting->outbound === null, 404);
+
         return $this->inertia('XrayRoutings/Edit', [
             ...$this->formProps(),
             'submit_url' => route('xray-routings.update', $xrayRouting),
@@ -139,22 +128,12 @@ class XrayRoutingController extends Controller
 
     public function update(UpdateXrayRoutingRequest $request, XrayRouting $xrayRouting): RedirectResponse
     {
+        abort_if($xrayRouting->outbound === null, 404);
+
         /** @var XrayRoutingData $data */
         $data = $request->toDto();
 
-        $xrayRouting->update([
-            'name' => $data->name,
-            'description' => $data->description,
-            'outbound' => $data->outbound,
-            'subscription_types' => $data->subscription_types,
-            'xray_inbound_ids' => $data->xray_inbound_ids,
-            'external_subscription_config_ids' => $data->external_subscription_config_ids,
-            'proxy_ids' => $data->proxy_ids,
-            'is_global' => $data->is_global,
-            'rules' => $data->rules,
-            'sort_order' => $data->sort_order,
-            'is_active' => $data->is_active,
-        ]);
+        $xrayRouting->update($data->toArray());
 
         return redirect()
             ->route('xray-routings.index')

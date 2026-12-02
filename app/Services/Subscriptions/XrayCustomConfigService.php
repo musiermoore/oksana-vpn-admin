@@ -19,7 +19,7 @@ class XrayCustomConfigService
 
     public function build(User $user, XrayCustomConfig $config, ?string $client = null): SubscriptionBuildResult
     {
-        $config->loadMissing(['dnsSettings', 'geodata', 'clientGeodata', 'outboundGroups.fallbackGroup', 'routes']);
+        $config->loadMissing(['dnsSettings', 'geodata', 'clientGeodata', 'outboundGroups.fallbackGroup', 'siteRoutings']);
 
         return $this->builder->buildForCustomConfig(
             $this->subscriptions->buildNamedNodes($user, VlessExternalSubscriptionSyncService::PURPOSE_CUSTOM),

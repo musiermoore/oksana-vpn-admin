@@ -16,22 +16,27 @@ use App\Models\VlessExternalSubscriptionConfig;
 use App\Models\XrayCustomConfig;
 use App\Models\XrayCustomConfigGeodata;
 use App\Models\XrayCustomConfigOutboundGroup;
-use App\Models\XrayCustomConfigRoute;
+use App\Http\Resources\XraySiteRoutingResource;
 use App\Models\XrayRouting;
 use App\Models\XrayRoutingDnsSettings;
 use App\Models\XrayRoutingGeodata;
+use App\Repositories\XrayCustomConfigRoutingRepository;
 use App\Services\ConfigGroupAssignmentService;
 use App\Services\SubscriptionMetadataService;
 use App\Services\Subscriptions\XrayCustomConfigService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 
 class XrayCustomConfigController extends Controller
 {
-    public function __construct(private readonly ConfigGroupAssignmentService $configGroupAssignment) {}
+    public function __construct(
+        private readonly ConfigGroupAssignmentService $configGroupAssignment,
+        private readonly XrayCustomConfigRoutingRepository $routingRepository,
+    ) {}
 
     public function index()
     {
@@ -66,16 +71,7 @@ class XrayCustomConfigController extends Controller
     {
         /** @var XrayCustomConfigData $data */
         $data = $request->toDto();
-        $attributes = $data->toArray();
-        $userIds = $attributes['user_ids'];
-        $groupId = $attributes['group_id'];
-        unset($attributes['user_ids']);
-        unset($attributes['group_id']);
-
-        $config = XrayCustomConfig::query()->create($attributes);
-        $this->syncUserAssignments($config, $userIds);
-        $this->configGroupAssignment->assign($config, $groupId);
-        $this->syncGroupsAndRoutes($config, $data);
+        $config = $this->saveConfig(new XrayCustomConfig, $data);
 
         return redirect()->route('xray-custom-configs.edit', $config)->with('success', 'Пользовательская конфигурация Xray создана.');
     }
@@ -83,7 +79,7 @@ class XrayCustomConfigController extends Controller
     public function duplicate(XrayCustomConfig $xrayCustomConfig): RedirectResponse
     {
         $copy = DB::transaction(function () use ($xrayCustomConfig): XrayCustomConfig {
-            $source = $xrayCustomConfig->load(['clientGeodata', 'outboundGroups', 'routes']);
+            $source = $xrayCustomConfig->load(['clientGeodata', 'outboundGroups', 'siteRoutings']);
             $copy = $source->replicate();
             $copy->name = $source->name.' (копия)';
             $copy->slug = $this->duplicateSlug($source->slug);
@@ -114,11 +110,7 @@ class XrayCustomConfigController extends Controller
                 }
             }
 
-            foreach ($source->routes as $route) {
-                $routeCopy = $route->replicate();
-                $routeCopy->xray_custom_config_id = $copy->id;
-                $routeCopy->save();
-            }
+            $this->routingRepository->copy($source, $copy);
 
             return $copy;
         });
@@ -146,7 +138,7 @@ class XrayCustomConfigController extends Controller
 
     public function edit(XrayCustomConfig $xrayCustomConfig)
     {
-        $xrayCustomConfig->load(['outboundGroups.fallbackGroup', 'routes', 'clientGeodata', 'userAssignments', 'configGroups']);
+        $xrayCustomConfig->load(['outboundGroups.fallbackGroup', 'siteRoutings', 'clientGeodata', 'userAssignments', 'configGroups']);
 
         return $this->inertia('XrayCustomConfigs/Form', [
             ...$this->formProps(),
@@ -163,18 +155,27 @@ class XrayCustomConfigController extends Controller
     {
         /** @var XrayCustomConfigData $data */
         $data = $request->toDto();
-        $attributes = $data->toArray();
-        $userIds = $attributes['user_ids'];
-        $groupId = $attributes['group_id'];
-        unset($attributes['user_ids']);
-        unset($attributes['group_id']);
-
-        $xrayCustomConfig->update($attributes);
-        $this->syncUserAssignments($xrayCustomConfig, $userIds);
-        $this->configGroupAssignment->assign($xrayCustomConfig, $groupId);
-        $this->syncGroupsAndRoutes($xrayCustomConfig, $data);
+        $this->saveConfig($xrayCustomConfig, $data);
 
         return redirect()->back()->with('success', 'Пользовательская конфигурация Xray обновлена.');
+    }
+
+    private function saveConfig(XrayCustomConfig $config, XrayCustomConfigData $data): XrayCustomConfig
+    {
+        return DB::transaction(function () use ($config, $data): XrayCustomConfig {
+            $config->fill($this->configAttributes($data))->save();
+            $this->syncUserAssignments($config, $data->user_ids);
+            $this->configGroupAssignment->assign($config, $data->group_id);
+            $this->syncGroups($config, $data);
+            $this->routingRepository->sync($config, $data->site_routing_ids);
+
+            return $config;
+        });
+    }
+
+    private function configAttributes(XrayCustomConfigData $data): array
+    {
+        return Arr::except($data->toArray(), ['user_ids', 'group_id', 'geodata_by_client', 'outbound_groups', 'site_routing_ids']);
     }
 
     public function preview(
@@ -195,13 +196,13 @@ class XrayCustomConfigController extends Controller
     public function previewDraft(
         UpdateXrayCustomConfigRequest $request,
         XrayCustomConfigService $service,
+        ?XrayCustomConfig $xrayCustomConfig = null,
     ): JsonResponse {
         /** @var XrayCustomConfigData $data */
         $data = $request->toDto();
-        $attributes = $data->toArray();
-        unset($attributes['user_ids']);
-        $config = new XrayCustomConfig($attributes);
-        $this->setDraftGroupsAndRoutes($config, $data);
+        $config = new XrayCustomConfig($this->configAttributes($data));
+        $this->setDraftGroups($config, $data);
+        $config->setRelation('siteRoutings', $this->routingRepository->forDraft($config, $xrayCustomConfig, $data->site_routing_ids));
         $config->setRelation('clientGeodata', collect($data->geodata_by_client)
             ->filter(static fn (mixed $id): bool => $id !== null)
             ->map(fn (mixed $id, string $clientKey): XrayCustomConfigGeodata => new XrayCustomConfigGeodata([
@@ -213,7 +214,7 @@ class XrayCustomConfigController extends Controller
 
         $user = $this->previewUser($request);
 
-        $result = $service->build($user, $config);
+        $result = $service->build($user, $config, $this->clientKey($request->query('app')));
 
         return response()->json([
             'user_id' => $user->id,
@@ -336,6 +337,8 @@ class XrayCustomConfigController extends Controller
                     'telegram_id' => $user->telegram_id,
                 ])
                 ->values(),
+            'site_routings' => XraySiteRoutingResource::collection(XrayRouting::query()->ordered()->get())->resolve(),
+            'create_site_routing_url' => route('xray-site-routings.store'),
             'targets' => [
                 'servers' => Server::query()->whereHas('xrayInbounds')->with([
                     'xrayInbounds' => fn ($query) => $query->select('id', 'server_id', 'external_id', 'params'),
@@ -351,7 +354,6 @@ class XrayCustomConfigController extends Controller
                 ])->values()->all(),
                 'external_subscriptions' => VlessExternalSubscription::query()->whereHas('configs')->with('configs')->ordered()->get(),
                 'proxies' => Proxy::query()->with('server:id,name')->orderBy('server_id')->orderBy('sort_order')->get(),
-                'routings' => XrayRouting::query()->ordered()->get(['id', 'name', 'description', 'is_active']),
             ],
         ];
     }
@@ -375,7 +377,7 @@ class XrayCustomConfigController extends Controller
             'external_subscription_ids' => $config->external_subscription_ids
                 ?? $this->subscriptionIdsForConfigIds($config->external_subscription_config_ids ?? []),
             'proxy_ids' => $config->proxy_ids ?? [],
-            'xray_routing_ids' => $config->xray_routing_ids ?? [],
+            'site_routing_ids' => $config->relationLoaded('siteRoutings') ? $config->siteRoutings->modelKeys() : [],
             'base_settings' => $config->base_settings ?? [],
             'outbound_groups' => $config->relationLoaded('outboundGroups')
                 ? $config->outboundGroups->map(fn ($group): array => [
@@ -391,16 +393,6 @@ class XrayCustomConfigController extends Controller
                     'strategy_settings' => $group->strategy_settings ?? [],
                     'sort_order' => $group->sort_order,
                     'is_active' => $group->is_active,
-                ])->values()->all()
-                : [],
-            'routes' => $config->relationLoaded('routes')
-                ? $config->routes->map(fn ($route): array => [
-                    'name' => $route->name,
-                    'rules' => $route->rules,
-                    'target_type' => $route->target_type,
-                    'target_tag' => $route->target_tag,
-                    'sort_order' => $route->sort_order,
-                    'is_active' => $route->is_active,
                 ])->values()->all()
                 : [],
             'is_active' => $config->is_active,
@@ -504,10 +496,9 @@ class XrayCustomConfigController extends Controller
         return in_array($client, ['incy', 'happ', 'v2raytun'], true) ? $client : 'other';
     }
 
-    private function syncGroupsAndRoutes(XrayCustomConfig $config, XrayCustomConfigData $data): void
+    private function syncGroups(XrayCustomConfig $config, XrayCustomConfigData $data): void
     {
         $config->outboundGroups()->delete();
-        $config->routes()->delete();
         $config->clientGeodata()->delete();
 
         foreach ($data->geodata_by_client as $clientKey => $geodataId) {
@@ -550,16 +541,6 @@ class XrayCustomConfigController extends Controller
             }
         }
 
-        foreach ($data->routes as $index => $route) {
-            $config->routes()->create([
-                'name' => (string) ($route['name'] ?? 'Route '.($index + 1)),
-                'rules' => is_array($route['rules'] ?? null) ? $route['rules'] : [],
-                'target_type' => (string) ($route['target_type'] ?? 'direct'),
-                'target_tag' => isset($route['target_tag']) ? (string) $route['target_tag'] : null,
-                'sort_order' => (int) ($route['sort_order'] ?? $index),
-                'is_active' => (bool) ($route['is_active'] ?? true),
-            ]);
-        }
     }
 
     /**
@@ -585,7 +566,7 @@ class XrayCustomConfigController extends Controller
         )));
     }
 
-    private function setDraftGroupsAndRoutes(XrayCustomConfig $config, XrayCustomConfigData $data): void
+    private function setDraftGroups(XrayCustomConfig $config, XrayCustomConfigData $data): void
     {
         $groups = [];
         $groupsByTag = [];
@@ -615,20 +596,7 @@ class XrayCustomConfigController extends Controller
             }
         }
 
-        $routes = [];
-        foreach ($data->routes as $index => $route) {
-            $routes[] = new XrayCustomConfigRoute([
-                'name' => (string) ($route['name'] ?? 'Route '.($index + 1)),
-                'rules' => is_array($route['rules'] ?? null) ? $route['rules'] : [],
-                'target_type' => (string) ($route['target_type'] ?? 'direct'),
-                'target_tag' => isset($route['target_tag']) ? (string) $route['target_tag'] : null,
-                'sort_order' => (int) ($route['sort_order'] ?? $index),
-                'is_active' => (bool) ($route['is_active'] ?? true),
-            ]);
-        }
-
         $config->setRelation('outboundGroups', collect($groups)->sortBy('sort_order')->values());
-        $config->setRelation('routes', collect($routes)->sortBy('sort_order')->values());
     }
 
     /** @param array<int, int|string> $configIds */

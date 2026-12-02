@@ -56,6 +56,11 @@ class XrayRouting extends Model
         return $query->where('is_active', true);
     }
 
+    public function scopeManaged(Builder $query): Builder
+    {
+        return $query->whereNotNull('outbound');
+    }
+
     public function scopeOrdered(Builder $query): Builder
     {
         return $query

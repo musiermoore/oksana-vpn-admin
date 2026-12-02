@@ -183,6 +183,7 @@ class ConnectJsonProfileSettingsProvider
     ): bool {
         return XrayRouting::query()
             ->active()
+            ->managed()
             ->forSubscriptionType($subscriptionType)
             ->where(function (Builder $query) use ($xrayInboundId, $externalSubscriptionConfigId, $proxyId): void {
                 $query->where('is_global', true)
@@ -196,40 +197,6 @@ class ConnectJsonProfileSettingsProvider
     }
 
     /**
-     * @param  array<int, int>  $routingIds
-     * @return array<int, array<string, mixed>>
-     */
-    public function customRoutingRules(
-        array $routingIds,
-        string $subscriptionType,
-        ?int $xrayInboundId = null,
-        ?int $externalSubscriptionConfigId = null,
-        ?int $proxyId = null,
-    ): array {
-        return XrayRouting::query()
-            ->active()
-            ->whereKey($routingIds)
-            ->forSubscriptionType($subscriptionType)
-            ->where(function (Builder $query) use ($xrayInboundId, $externalSubscriptionConfigId, $proxyId): void {
-                $query->where('is_global', true)
-                    ->orWhere(fn (Builder $targetQuery) => $targetQuery->forAnyTarget(
-                        $xrayInboundId,
-                        $externalSubscriptionConfigId,
-                        $proxyId,
-                    ));
-            })
-            ->ordered()
-            ->get()
-            ->map(fn (XrayRouting $routing): array => $routing->toXrayRule(
-                $this->directTag(),
-                $this->proxyTag(),
-                $this->blockTag(),
-            ))
-            ->values()
-            ->all();
-    }
-
-    /**
      * @return array<int, array<string, mixed>>
      */
     private function routingRules(
@@ -240,6 +207,7 @@ class ConnectJsonProfileSettingsProvider
     ): array {
         $rules = XrayRouting::query()
             ->active()
+            ->managed()
             ->forSubscriptionType($subscriptionType)
             ->where(function (Builder $query) use ($xrayInboundId, $externalSubscriptionConfigId, $proxyId): void {
                 $query->where('is_global', true)

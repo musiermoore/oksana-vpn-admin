@@ -23,6 +23,7 @@ class ConnectJsonBuilder implements SubscriptionBuilder
         private readonly ConnectJsonProfileSettingsProvider $settingsProvider,
         private readonly XrayJsonProfileNormalizer $profileNormalizer,
         private readonly XrayGeodataAssetService $geodataAssets,
+        private readonly XrayCustomRoutingBuilder $customRoutingBuilder,
     ) {}
 
     /**
@@ -136,7 +137,10 @@ class ConnectJsonBuilder implements SubscriptionBuilder
         $groupedNodes = $this->groupedNodes($nodes, $groups);
         $outbounds = $this->groupedOutbounds($groupedNodes, $groups);
         [$balancers, $fallbackLoopRules, $loopbackOutbounds] = $this->groupedBalancers($groups);
-        $routingRules = $this->groupedRoutingRules($customConfig, $fallbackLoopRules, $groupedNodes, $subscriptionType);
+        $routingRules = [
+            ...$fallbackLoopRules,
+            ...$this->customRoutingBuilder->rules($customConfig->siteRoutings, $groupedNodes, $subscriptionType, $groups->pluck('tag')->all()),
+        ];
         $base = $customConfig->base_settings ?? [];
         $profile = $this->groupedProfile(
             $customConfig,
@@ -253,154 +257,6 @@ class ConnectJsonBuilder implements SubscriptionBuilder
         }
 
         return [$balancers, $fallbackLoopRules, $loopbackOutbounds];
-    }
-
-    private function groupedRoutingRules(
-        XrayCustomConfig $customConfig,
-        array $fallbackLoopRules,
-        array $nodes,
-        string $subscriptionType,
-    ): array
-    {
-        $routingRules = [
-            ...$fallbackLoopRules,
-            ...$this->selectedGroupedRoutingRules($customConfig, $nodes, $subscriptionType),
-        ];
-        $hasCatchAllNetworkRoute = false;
-
-        foreach ($customConfig->routes->where('is_active', true) as $route) {
-            [$rule, $isCatchAllNetworkRoute] = $this->normalizeGroupedRouteRules(
-                is_array($route->rules) ? $route->rules : [],
-            );
-            if ($isCatchAllNetworkRoute) {
-                $hasCatchAllNetworkRoute = true;
-            }
-
-            $target = match ((string) $route->target_type) {
-                'direct' => ['outboundTag' => $this->settingsProvider->directTag()],
-                'block', 'blocked' => ['outboundTag' => $this->settingsProvider->blockTag()],
-                'outbound' => ['outboundTag' => (string) $route->target_tag],
-                default => ['balancerTag' => (string) $route->target_tag],
-            };
-            $routingRules[] = ['type' => 'field', ...$rule, ...$target];
-        }
-
-        // A custom route table is intentionally open-ended, but traffic not
-        // matched by one of its rules must remain usable without the VPN.
-        if (! $hasCatchAllNetworkRoute) {
-            $routingRules[] = [
-                'type' => 'field',
-                'network' => 'tcp,udp',
-                'outboundTag' => $this->settingsProvider->directTag(),
-            ];
-        }
-
-        return $routingRules;
-    }
-
-    /** @param array<string, mixed> $rule @return array{array<string, mixed>, bool} */
-    private function normalizeGroupedRouteRules(array $rule): array
-    {
-        $domains = is_array($rule['domain'] ?? null)
-            ? $rule['domain']
-            : (is_string($rule['domain'] ?? null) ? explode(',', $rule['domain']) : []);
-        $geoipDomains = array_values(array_filter(
-            $domains,
-            static fn (mixed $domain): bool => is_string($domain) && str_starts_with($domain, 'geoip:'),
-        ));
-
-        if ($geoipDomains !== []) {
-            $rule['domain'] = array_values(array_diff($domains, $geoipDomains));
-            $rule['ip'] = array_values(array_unique([
-                ...(is_array($rule['ip'] ?? null) ? $rule['ip'] : []),
-                ...$geoipDomains,
-            ]));
-            if ($rule['domain'] === []) {
-                unset($rule['domain']);
-            }
-        }
-
-        $networks = is_array($rule['network'] ?? null)
-            ? $rule['network']
-            : (is_string($rule['network'] ?? null) ? explode(',', $rule['network']) : []);
-        if ($networks !== []) {
-            $networks = array_values(array_unique(array_filter(
-                array_map(static fn (mixed $network): string => trim((string) $network), $networks),
-                static fn (string $network): bool => $network !== '',
-            )));
-            sort($networks);
-            $rule['network'] = implode(',', $networks);
-        }
-
-        $isCatchAllNetworkRoute = $networks === ['tcp', 'udp'] && array_keys($rule) === ['network'];
-
-        return [$rule, $isCatchAllNetworkRoute];
-    }
-
-    /** @return array<int, array<string, mixed>> */
-    private function selectedGroupedRoutingRules(
-        XrayCustomConfig $customConfig,
-        array $nodes,
-        string $subscriptionType,
-    ): array
-    {
-        $routingIds = array_map('intval', $customConfig->xray_routing_ids ?? []);
-
-        if ($routingIds === [] || $nodes === []) {
-            return [];
-        }
-
-        return XrayRouting::query()
-            ->active()
-            ->whereKey($routingIds)
-            ->where(function ($query) use ($nodes, $subscriptionType): void {
-                $hasTarget = false;
-
-                foreach ($nodes as $node) {
-                    [$inboundId, $externalConfigId, $proxyId] = $this->nodeTargetIds($node);
-
-                    if ($inboundId === null && $externalConfigId === null && $proxyId === null) {
-                        continue;
-                    }
-
-                    $hasTarget = true;
-                    $query->orWhere(function ($nodeQuery) use (
-                        $node,
-                        $subscriptionType,
-                        $inboundId,
-                        $externalConfigId,
-                        $proxyId,
-                    ): void {
-                        $nodeQuery->forSubscriptionType($this->routingTypeForNode($node, $subscriptionType))
-                            ->where(function ($targetQuery) use ($inboundId, $externalConfigId, $proxyId): void {
-                                if ($inboundId !== null) {
-                                    $targetQuery->orWhereJsonContains('xray_inbound_ids', $inboundId);
-                                }
-
-                                if ($externalConfigId !== null) {
-                                    $targetQuery->orWhereJsonContains('external_subscription_config_ids', $externalConfigId);
-                                }
-
-                                if ($proxyId !== null) {
-                                    $targetQuery->orWhereJsonContains('proxy_ids', $proxyId);
-                                }
-                            });
-                    });
-                }
-
-                if (! $hasTarget) {
-                    $query->whereRaw('1 = 0');
-                }
-            })
-            ->ordered()
-            ->get()
-            ->map(fn (XrayRouting $routing): array => $routing->toXrayRule(
-                $this->settingsProvider->directTag(),
-                $this->settingsProvider->proxyTag(),
-                $this->settingsProvider->blockTag(),
-            ))
-            ->values()
-            ->all();
     }
 
     private function routingTypeForNode(NormalizedNode $node, string $subscriptionType): string
@@ -720,11 +576,33 @@ class ConnectJsonBuilder implements SubscriptionBuilder
         if ($customConfig !== null) {
             $profile['dns'] = $this->settingsProvider->dnsFromSettings($customConfig->dnsSettings);
             $profile['geodata'] = $this->settingsProvider->geodataFromSettings($this->geodataForClient($customConfig, $client));
-            $profile['routing'] = $this->customRouting($customConfig, $subscriptionType, $node);
+            $hasExplicitRoutes = $customConfig->siteRoutings->where('is_active', true)
+                ->contains('pivot.mode', XrayCustomConfig::ROUTING_EXPLICIT);
+            $primaryProxyTag = $hasExplicitRoutes ? $this->prepareStoredCustomOutbounds($profile) : null;
+            $profile['routing'] = $this->customRouting($customConfig, $subscriptionType, $node, $primaryProxyTag);
             $profile = [...($customConfig->base_settings ?? []), ...$profile];
         }
 
         return $profile;
+    }
+
+    private function prepareStoredCustomOutbounds(array &$profile): ?string
+    {
+        $outbounds = collect($profile['outbounds'] ?? []);
+        $tags = $outbounds->pluck('tag');
+        $proxyTag = $this->settingsProvider->proxyTag();
+        $primaryProxyTag = $tags->contains($proxyTag) ? $proxyTag : $outbounds->first(
+            static fn (mixed $outbound): bool => is_array($outbound) && is_string($outbound['tag'] ?? null)
+                && ! in_array($outbound['protocol'] ?? null, [null, 'freedom', 'blackhole', 'dns', 'loopback'], true),
+        )['tag'] ?? null;
+
+        foreach ([$this->settingsProvider->directOutbound(), $this->settingsProvider->blockOutbound()] as $outbound) {
+            if (! $tags->contains($outbound['tag'])) {
+                $profile['outbounds'][] = $outbound;
+            }
+        }
+
+        return $primaryProxyTag;
     }
 
     /**
@@ -769,20 +647,11 @@ class ConnectJsonBuilder implements SubscriptionBuilder
         XrayCustomConfig $customConfig,
         string $subscriptionType,
         NormalizedNode $node,
+        ?string $proxyTag = null,
     ): array {
-        $rules = $this->settingsProvider->customRoutingRules(
-            array_map('intval', $customConfig->xray_routing_ids ?? []),
-            $subscriptionType,
-            isset($node->meta['xray_inbound_id']) ? (int) $node->meta['xray_inbound_id'] : null,
-            isset($node->meta['external_subscription_config_id'])
-                ? (int) $node->meta['external_subscription_config_id']
-                : null,
-            isset($node->meta['proxy_id']) ? (int) $node->meta['proxy_id'] : null,
-        );
-
         return [
             'domainStrategy' => (string) data_get($customConfig->base_settings, 'routing.domainStrategy', 'AsIs'),
-            'rules' => $rules,
+            'rules' => $this->customRoutingBuilder->rules($customConfig->siteRoutings, [$node], $subscriptionType, proxyTag: $proxyTag),
         ];
     }
 

@@ -84,11 +84,10 @@ class UpdateXrayCustomConfigRequest extends DataFormRequest
             'external_subscription_ids.*' => ['integer', Rule::exists('vless_external_subscriptions', 'id')],
             'proxy_ids' => ['present', 'array'],
             'proxy_ids.*' => ['integer', Rule::exists('proxies', 'id')],
-            'xray_routing_ids' => ['present', 'array'],
-            'xray_routing_ids.*' => ['integer', Rule::exists('xray_routings', 'id')],
+            'site_routing_ids' => ['present', 'array'],
+            'site_routing_ids.*' => ['integer', Rule::exists('xray_routings', 'id')],
             'base_settings_json' => ['required', 'string', 'json'],
             'outbound_groups_json' => ['required', 'string', 'json'],
-            'routes_json' => ['required', 'string', 'json'],
             'user_ids' => ['sometimes', 'array'],
             'user_ids.*' => ['integer', Rule::exists('users', 'id')],
             'is_active' => ['required', 'boolean'],
@@ -105,27 +104,20 @@ class UpdateXrayCustomConfigRequest extends DataFormRequest
             if (! is_array(json_decode((string) $this->input('base_settings_json'), true))) {
                 $validator->errors()->add('base_settings_json', 'Основные настройки должны быть объектом JSON.');
             }
-            foreach (['outbound_groups_json', 'routes_json'] as $field) {
-                if (! is_array(json_decode((string) $this->input($field), true))) {
-                    $validator->errors()->add($field, 'Значение должно быть массивом JSON.');
-                }
+            $groups = json_decode((string) $this->input('outbound_groups_json'), true);
+            if (! is_array($groups)) {
+                $validator->errors()->add('outbound_groups_json', 'Значение должно быть массивом JSON.');
+
+                return;
             }
 
-            $groups = json_decode((string) $this->input('outbound_groups_json'), true);
-            foreach (is_array($groups) ? $groups : [] as $index => $group) {
+            foreach ($groups as $index => $group) {
                 if (! is_array($group) || ! in_array(
                     $group['strategy'] ?? null,
                     array_map(static fn (XrayBalancerStrategy $strategy): string => $strategy->value, XrayBalancerStrategy::cases()),
                     true,
                 )) {
                     $validator->errors()->add("outbound_groups_json.{$index}", 'Для каждой группы выберите поддерживаемую стратегию балансировки.');
-                }
-            }
-
-            $routes = json_decode((string) $this->input('routes_json'), true);
-            foreach (is_array($routes) ? $routes : [] as $index => $route) {
-                if (! is_array($route) || ! in_array($route['target_type'] ?? null, ['direct', 'block', 'blocked', 'outbound', 'balancer'], true)) {
-                    $validator->errors()->add("routes_json.{$index}", 'Для каждого маршрута укажите поддерживаемый тип назначения.');
                 }
             }
         });
@@ -150,10 +142,9 @@ class UpdateXrayCustomConfigRequest extends DataFormRequest
             'external_subscription_config_ids' => $this->ids($validated['external_subscription_config_ids'] ?? []),
             'external_subscription_ids' => $this->ids($validated['external_subscription_ids'] ?? []),
             'proxy_ids' => $this->ids($validated['proxy_ids'] ?? []),
-            'xray_routing_ids' => $this->ids($validated['xray_routing_ids'] ?? []),
+            'site_routing_ids' => $this->ids($validated['site_routing_ids'] ?? []),
             'base_settings' => json_decode((string) $validated['base_settings_json'], true, 512, JSON_THROW_ON_ERROR),
             'outbound_groups' => json_decode((string) $validated['outbound_groups_json'], true, 512, JSON_THROW_ON_ERROR),
-            'routes' => json_decode((string) $validated['routes_json'], true, 512, JSON_THROW_ON_ERROR),
             'user_ids' => array_key_exists('user_ids', $validated)
                 ? $this->ids($validated['user_ids'])
                 : $this->existingUserIds(),

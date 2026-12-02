@@ -11,8 +11,6 @@ This file captures project-specific working rules so future development stays co
 - Use the default `docker compose` files for development, and `docker compose -f docker-compose.prod.yml ...` only for production workflows.
 - The `app` service runs Laravel behind FrankenPHP.
 - Prefer `rg` for searching in the codebase.
-- When a targeted test run should be isolated from the local PHP environment, prefer `docker-compose run app php artisan test --filter="..."`.
-  - Example: `docker-compose run app php artisan test --filter="BackfillReferralRewardsCommandTest|AdminSearchTest|GiveawayAdminTimezoneTest"`
 
 ## Backend Rules
 
@@ -67,5 +65,7 @@ This file captures project-specific working rules so future development stays co
 
 ## Testing Rules
 
+- Run tests exclusively in the project's Docker Compose services. Use `docker compose exec app php artisan test` for PHP tests. For an isolated run, use `docker compose run --rm app php artisan test --filter="..."`.
+- Use the configured MySQL test database. Never run tests on the host or switch to SQLite or another substitute database, even if the configured environment fails. Report the blocker if Docker Compose or MySQL is unavailable.
 - Behavior changes require tests or updates to existing tests.
 - Billing, subscriptions, `/connect`, jobs, commands, listeners, and mini-app flows should not change without test coverage.

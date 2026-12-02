@@ -7,15 +7,22 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\MorphToMany;
 
 class XrayCustomConfig extends Model
 {
+    public const ROUTING_TARGETED = 'targeted';
+
+    public const ROUTING_GROUPED = 'grouped';
+
+    public const ROUTING_EXPLICIT = 'explicit';
+
     protected $fillable = [
         'name', 'slug', 'description', 'subtitle', 'dns_settings_id', 'geodata_id',
         'xray_inbound_ids', 'external_subscription_config_ids', 'external_subscription_ids', 'proxy_ids',
-        'xray_routing_ids', 'base_settings', 'is_active', 'is_public', 'is_free', 'sort_order',
+        'base_settings', 'is_active', 'is_public', 'is_free', 'sort_order',
     ];
 
     protected function casts(): array
@@ -25,7 +32,6 @@ class XrayCustomConfig extends Model
             'external_subscription_config_ids' => 'array',
             'external_subscription_ids' => 'array',
             'proxy_ids' => 'array',
-            'xray_routing_ids' => 'array',
             'base_settings' => 'array',
             'is_active' => 'boolean',
             'is_public' => 'boolean',
@@ -64,9 +70,11 @@ class XrayCustomConfig extends Model
         return $this->hasMany(XrayCustomConfigOutboundGroup::class)->orderBy('sort_order')->orderBy('id');
     }
 
-    public function routes(): HasMany
+    public function siteRoutings(): BelongsToMany
     {
-        return $this->hasMany(XrayCustomConfigRoute::class)->orderBy('sort_order')->orderBy('id');
+        return $this->belongsToMany(XrayRouting::class, 'xray_custom_config_routing')
+            ->withPivot('mode', 'sort_order')
+            ->orderByPivot('sort_order');
     }
 
     public function scopeActive(Builder $query): Builder

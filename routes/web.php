@@ -48,6 +48,7 @@ use App\Http\Controllers\WireGuardController;
 use App\Http\Controllers\XrayConfigController;
 use App\Http\Controllers\XrayRoutingController;
 use App\Http\Controllers\XrayCustomConfigController;
+use App\Http\Controllers\XraySiteRoutingController;
 use App\Http\Controllers\XrayInboundHealthController;
 use App\Http\Controllers\XrayGlobalConfigController;
 use App\Http\Controllers\XrayGeodataController;
@@ -198,6 +199,12 @@ Route::middleware('auth')->group(function () {
         ->name('xray-custom-configs.update');
     Route::post('xray-custom-configs/preview', [XrayCustomConfigController::class, 'previewDraft'])
         ->name('xray-custom-configs.preview-draft');
+    Route::post('xray-custom-configs/{xrayCustomConfig}/preview-draft', [XrayCustomConfigController::class, 'previewDraft'])
+        ->name('xray-custom-configs.preview-edit-draft');
+    Route::post('xray-site-routings', [XraySiteRoutingController::class, 'store'])
+        ->name('xray-site-routings.store');
+    Route::put('xray-site-routings/{xrayRouting}', [XraySiteRoutingController::class, 'update'])
+        ->name('xray-site-routings.update');
     Route::post('xray-custom-configs/{xrayCustomConfig}/preview', [XrayCustomConfigController::class, 'preview'])
         ->name('xray-custom-configs.preview');
     Route::post('xray-dns-settings', [XrayCustomConfigController::class, 'storeDnsSettings'])

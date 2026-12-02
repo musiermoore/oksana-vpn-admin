@@ -2,11 +2,14 @@
 import { computed, ref } from 'vue';
 import Dialog from 'primevue/dialog';
 import JsonSectionEditor from '../../Shared/JsonSectionEditor.vue';
+import SiteRoutingForm from '../XrayRoutings/SiteRoutingForm.vue';
+import SiteRoutingSelect from './SiteRoutingSelect.vue';
 
 const props = defineProps({
     routings: { type: Array, required: true },
     createUrl: { type: String, required: true },
     error: { type: String, default: '' },
+    groups: { type: Array, default: () => [] },
 });
 const emit = defineEmits(['saved']);
 const ids = defineModel({ type: Array, required: true });
@@ -17,26 +20,54 @@ const selected = computed(() => {
 });
 const available = computed(() => props.routings
     .filter((routing) => !ids.value.includes(routing.id))
-    .map((routing) => ({ value: routing.id, label: routing.is_active ? routing.name : routing.name + ' · отключён' })));
+    .map((routing) => ({
+        value: routing.id,
+        name: routing.name,
+        isActive: routing.is_active,
+        label: `#${routing.id} · ${routing.name}${routing.is_active ? '' : ' · отключён'}`,
+    })));
 const selectedId = ref(null);
+const replacingId = ref(null);
+const replacementId = ref(null);
 const draggedIndex = ref(null);
 const modalOpen = ref(false);
 const editing = ref(null);
-const draft = ref({});
 const saving = ref(false);
-const saveError = ref('');
 const pretty = (value) => JSON.stringify(value, null, 2);
 const jsonPreview = computed(() => pretty({
     rules: selected.value.filter((routing) => routing.is_active).flatMap((routing) => routing.routing.rules),
 }));
 
 const attach = (id) => {
-    if (id && !ids.value.includes(id)) ids.value = [...ids.value, id];
+    if (id && !ids.value.includes(id)) {
+        ids.value = [...ids.value, id];
+        if (replacementId.value === id) replacementId.value = null;
+    }
     selectedId.value = null;
+};
+
+const startReplacement = (id) => {
+    replacingId.value = id;
+    replacementId.value = null;
+};
+
+const cancelReplacement = () => {
+    replacingId.value = null;
+    replacementId.value = null;
+};
+
+const replace = () => {
+    const id = replacementId.value;
+    if (!id || ids.value.includes(id)) return;
+
+    ids.value = ids.value.map((attached) => attached === replacingId.value ? id : attached);
+    if (selectedId.value === id) selectedId.value = null;
+    cancelReplacement();
 };
 
 const detach = (id) => {
     ids.value = ids.value.filter((attached) => attached !== id);
+    if (replacingId.value === id) cancelReplacement();
 };
 
 const move = (from, to) => {
@@ -54,45 +85,13 @@ const drop = (index) => {
 
 const openEditor = (routing = null) => {
     editing.value = routing;
-    draft.value = {
-        name: routing?.name || '',
-        is_active: routing?.is_active ?? true,
-        routing_json: pretty(routing?.routing || {
-            rules: [{ type: 'field', domain: ['domain:example.org'], outboundTag: 'direct' }],
-        }),
-    };
-    saveError.value = '';
     modalOpen.value = true;
 };
 
-const save = async () => {
-    saving.value = true;
-    saveError.value = '';
-    try {
-        const response = await fetch(editing.value?.update_url || props.createUrl, {
-            method: editing.value ? 'PUT' : 'POST',
-            headers: {
-                Accept: 'application/json',
-                'Content-Type': 'application/json',
-                'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '',
-            },
-            body: JSON.stringify(draft.value),
-        });
-        const payload = await response.json();
-        if (!response.ok) {
-            saveError.value = Object.values(payload.errors || {}).flat().join(' ')
-                || payload.message || 'Не удалось сохранить маршрут.';
-            return;
-        }
-
-        emit('saved', payload.resource);
-        if (!editing.value) attach(payload.resource.id);
-        modalOpen.value = false;
-    } catch {
-        saveError.value = 'Не удалось сохранить маршрут. Повторите попытку.';
-    } finally {
-        saving.value = false;
-    }
+const routeSaved = (routing) => {
+    emit('saved', routing);
+    if (!editing.value) attach(routing.id);
+    modalOpen.value = false;
 };
 
 const summarize = (rule) => {
@@ -109,8 +108,7 @@ const summarize = (rule) => {
         :error="error" json-readonly>
         <div class="site-routes">
             <div class="route-toolbar">
-                <AppSelect v-model="selectedId" :options="available" filter placeholder="Выбрать существующий маршрут"
-                    aria-label="Существующий маршрут" />
+                <SiteRoutingSelect v-model="selectedId" :options="available" placeholder="Выбрать существующий маршрут" />
                 <AppButton variant="secondary" type="button" :disabled="!selectedId" @click="attach(selectedId)">Подключить</AppButton>
                 <AppButton variant="secondary" type="button" @click="openEditor()">+ Создать маршрут</AppButton>
             </div>
@@ -121,7 +119,7 @@ const summarize = (rule) => {
                     <span class="route-drag" draggable="true" title="Перетащите, чтобы изменить порядок"
                         @dragstart="draggedIndex = index" @dragend="draggedIndex = null">⠿</span>
                     <div class="site-route__title">
-                        <strong>{{ routing.name }}</strong>
+                        <strong><small class="site-route__id">#{{ routing.id }}</small> {{ routing.name }}</strong>
                         <small class="route-muted">{{ routing.is_active ? 'Включён' : 'Отключён' }}</small>
                     </div>
                     <div class="route-actions">
@@ -130,8 +128,15 @@ const summarize = (rule) => {
                         <AppButton variant="secondary" type="button" :disabled="index === selected.length - 1" title="Ниже"
                             aria-label="Переместить ниже" @click="move(index, index + 1)">↓</AppButton>
                         <AppButton variant="secondary" type="button" @click="openEditor(routing)">Изменить</AppButton>
+                        <AppButton v-if="available.length && replacingId !== routing.id" variant="secondary" type="button"
+                            @click="startReplacement(routing.id)">Заменить</AppButton>
                         <AppButton variant="secondary" type="button" @click="detach(routing.id)">Отвязать</AppButton>
                     </div>
+                </div>
+                <div v-if="replacingId === routing.id" class="route-toolbar site-route__replacement">
+                    <SiteRoutingSelect v-model="replacementId" :options="available" placeholder="Маршрут для замены" />
+                    <AppButton variant="secondary" type="button" :disabled="!replacementId" @click="replace">Заменить</AppButton>
+                    <AppButton variant="ghost" type="button" @click="cancelReplacement">Отмена</AppButton>
                 </div>
                 <ul class="site-route__preview">
                     <li v-for="(rule, ruleIndex) in routing.routing.rules" :key="ruleIndex">{{ summarize(rule) }}</li>
@@ -142,22 +147,8 @@ const summarize = (rule) => {
 
     <Dialog v-model:visible="modalOpen" modal :closable="!saving" :close-on-escape="!saving"
         :header="editing ? 'Изменить маршрут' : 'Создать маршрут'" :style="{ width: 'min(44rem, calc(100vw - 2rem))' }">
-        <form class="site-routes" @submit.prevent="save">
-            <p v-if="editing" class="route-muted">Сохранение обновит маршрут во всех привязанных конфигурациях.</p>
-            <label class="field"><span>Название</span><AppInput v-model="draft.name" required maxlength="255" /></label>
-            <label class="field"><span>Статус</span><AppCheckbox v-model="draft.is_active" /></label>
-            <label class="field">
-                <span>Маршрутизация JSON</span>
-                <AppTextarea v-model="draft.routing_json" :auto-resize="false" rows="12" spellcheck="false" required />
-                <small v-if="editing?.is_managed">Правило подписок поддерживает одно назначение в rules. Используйте direct, proxy или block.</small>
-                <small v-else>Используйте outboundTag для direct, proxy или block. Для конкретной группы укажите её метку в balancerTag.</small>
-            </label>
-            <p v-if="saveError" class="form-error" role="alert">{{ saveError }}</p>
-            <div class="actions">
-                <AppButton type="submit" :disabled="saving">{{ saving ? 'Сохранение…' : 'Сохранить маршрут' }}</AppButton>
-                <AppButton variant="secondary" type="button" :disabled="saving" @click="modalOpen = false">Отмена</AppButton>
-            </div>
-        </form>
+        <SiteRoutingForm v-if="modalOpen" v-model:saving="saving" :routing="editing" :create-url="createUrl" :groups="groups"
+            @saved="routeSaved" @cancel="modalOpen = false" />
     </Dialog>
 </template>
 
@@ -191,6 +182,16 @@ const summarize = (rule) => {
     display: grid;
     flex: 1 1 10rem;
     overflow-wrap: anywhere;
+}
+
+.site-route__id {
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.site-route__replacement {
+    margin-top: 0.75rem;
 }
 
 .site-route__preview {

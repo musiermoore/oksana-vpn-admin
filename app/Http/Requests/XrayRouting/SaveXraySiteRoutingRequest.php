@@ -7,6 +7,7 @@ namespace App\Http\Requests\XrayRouting;
 use App\DTOs\XrayRouting\XraySiteRoutingData;
 use App\Http\Requests\DataFormRequest;
 use App\Models\XrayRouting;
+use App\Support\XrayRuleMatchers;
 use Illuminate\Validation\Validator;
 use stdClass;
 
@@ -57,7 +58,10 @@ class SaveXraySiteRoutingRequest extends DataFormRequest
         return [
             'name' => $validated['name'],
             'is_active' => (bool) $validated['is_active'],
-            'rules' => json_decode($validated['routing_json'], true, 512, JSON_THROW_ON_ERROR)['rules'],
+            'rules' => array_map(
+                XrayRuleMatchers::sort(...),
+                json_decode($validated['routing_json'], true, 512, JSON_THROW_ON_ERROR)['rules'],
+            ),
         ];
     }
 

@@ -8,6 +8,7 @@ use App\DTOs\Subscription\NormalizedNode;
 use App\Models\XrayCustomConfig;
 use App\Models\XrayRouting;
 use App\Services\Subscriptions\ConnectJsonProfileSettingsProvider;
+use App\Support\XrayRuleMatchers;
 use Illuminate\Support\Collection;
 
 class XrayCustomRoutingBuilder
@@ -35,7 +36,11 @@ class XrayCustomRoutingBuilder
             }
             if ($mode === XrayCustomConfig::ROUTING_TARGETED) {
                 if ($this->matchesLegacyTargets($routing, $nodes, $subscriptionType, $groupTags !== null)) {
-                    $rules[] = $routing->toXrayRule($this->settings->directTag(), $this->settings->proxyTag(), $this->settings->blockTag());
+                    $rules[] = XrayRuleMatchers::sort($routing->toXrayRule(
+                        $this->settings->directTag(),
+                        $this->settings->proxyTag(),
+                        $this->settings->blockTag(),
+                    ));
                 }
 
                 continue;
@@ -135,6 +140,6 @@ class XrayCustomRoutingBuilder
             $rule['network'] = implode(',', $networks);
         }
 
-        return ['type' => 'field', ...$rule];
+        return ['type' => 'field', ...XrayRuleMatchers::sort($rule)];
     }
 }

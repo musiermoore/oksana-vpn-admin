@@ -581,6 +581,7 @@ const saveResource = async () => {
             </JsonSectionEditor>
             <SiteRoutesSection v-model="form.site_routing_ids" :routings="siteRoutings"
                 :create-url="props.create_site_routing_url"
+                :groups="groupOptions"
                 :error="form.errors.site_routing_ids || form.errors['site_routing_ids.0']"
                 @saved="updateSiteRouting" />
             <div class="config-form-footer"><span :class="{ 'is-dirty': hasUnsavedChanges }">{{ hasUnsavedChanges ? 'Есть несохранённые изменения' : 'Все изменения сохранены' }}</span><div class="actions"><button type="button" class="footer-cancel" @click="cancelEditing">Отмена</button><AppButton type="submit" :disabled="form.processing">Сохранить конфигурацию</AppButton></div></div>

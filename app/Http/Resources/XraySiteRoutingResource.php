@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Resources;
 
 use App\Models\XrayRouting;
+use App\Support\XrayRuleMatchers;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -20,9 +21,10 @@ class XraySiteRoutingResource extends JsonResource
             'is_active' => $this->is_active,
             'is_managed' => $this->outbound !== null,
             'routing' => [
-                'rules' => $this->outbound === null
-                    ? $this->rules
-                    : [$this->resource->toXrayRule('direct', 'proxy', 'block')],
+                'rules' => array_map(
+                    XrayRuleMatchers::sort(...),
+                    $this->outbound === null ? $this->rules : [$this->resource->toXrayRule('direct', 'proxy', 'block')],
+                ),
             ],
             'update_url' => route('xray-site-routings.update', $this->resource),
         ];

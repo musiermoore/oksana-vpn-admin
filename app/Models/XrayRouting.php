@@ -7,6 +7,7 @@ namespace App\Models;
 use App\Enums\XrayRoutingOutbound;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 
 class XrayRouting extends Model
 {
@@ -49,6 +50,13 @@ class XrayRouting extends Model
             'is_active' => 'boolean',
             'is_global' => 'boolean',
         ];
+    }
+
+    public function customConfigs(): BelongsToMany
+    {
+        return $this->belongsToMany(XrayCustomConfig::class, 'xray_custom_config_routing')
+            ->orderBy('xray_custom_configs.name')
+            ->orderBy('xray_custom_configs.id');
     }
 
     public function scopeActive(Builder $query): Builder

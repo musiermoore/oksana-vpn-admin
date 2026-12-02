@@ -83,7 +83,7 @@ const targetLabel = (routing) => {
         <div class="page-header">
             <div>
                 <h1>Правила маршрутизации Xray</h1>
-                <p>Правила маршрутизации JSON-конфигураций, выдаваемых в подписках.</p>
+                <p>Правила подписок и общие маршруты сайтов для кастомных конфигураций.</p>
             </div>
             <div class="actions">
                 <AppButton variant="secondary" type="button" @click="openImportModal">Импорт</AppButton>
@@ -118,6 +118,7 @@ const targetLabel = (routing) => {
             <table>
                 <thead>
                     <tr>
+                        <th>ID</th>
                         <th>Порядок</th>
                         <th>Название</th>
                         <th>Направление</th>
@@ -130,13 +131,14 @@ const targetLabel = (routing) => {
                 </thead>
                 <tbody>
                     <tr v-for="routing in routingItems" :key="routing.id">
-                        <td>{{ routing.sort_order }}</td>
+                        <td>{{ routing.id }}</td>
+                        <td>{{ routing.outbound === null ? '—' : routing.sort_order }}</td>
                         <td>{{ routing.name }}</td>
-                        <td>{{ routing.outbound }}</td>
-                        <td>{{ subscriptionsLabel(routing) }}</td>
-                        <td>{{ targetLabel(routing) }}</td>
+                        <td>{{ routing.outbound ?? 'Маршруты сайтов' }}</td>
+                        <td>{{ routing.outbound === null ? 'Кастомные конфиги' : subscriptionsLabel(routing) }}</td>
+                        <td>{{ routing.outbound === null ? 'При подключении' : targetLabel(routing) }}</td>
                         <td>{{ routing.is_active ? 'Активно' : 'Отключено' }}</td>
-                        <td><pre>{{ pretty(routing.rules) }}</pre></td>
+                        <td><pre>{{ pretty(routing.outbound === null ? { rules: routing.rules } : routing.rules) }}</pre></td>
                         <td>
                             <AppButton variant="secondary" :href="routing.links.edit">Изменить</AppButton>
                         </td>

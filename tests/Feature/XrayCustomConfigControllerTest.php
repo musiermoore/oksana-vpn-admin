@@ -243,25 +243,53 @@ class XrayCustomConfigControllerTest extends TestCase
     {
         $admin = User::factory()->create(['is_admin' => true, 'is_active' => true]);
         $this->actingAs($admin);
+        $domains = ['domain:ozon.ru', 'domain:wb.ru', 'geosite:category-a', 'geosite:category-b'];
         $rules = [
-            ['type' => 'field', 'domain' => ['domain:ozon.ru', 'domain:wb.ru'], 'outboundTag' => 'direct'],
+            ['type' => 'field', 'domain' => $domains, 'outboundTag' => 'direct'],
             ['type' => 'field', 'domain' => ['geosite:ads'], 'outboundTag' => 'block'],
             ['type' => 'field', 'network' => 'tcp,udp', 'outboundTag' => 'proxy'],
         ];
+        $unsortedRules = $rules;
+        $unsortedRules[0]['domain'] = ['geosite:category-b', 'domain:wb.ru', 'geosite:category-a', 'domain:ozon.ru'];
         $routePayload = [
             'name' => 'Shared sites',
             'is_active' => true,
-            'routing_json' => json_encode(['rules' => $rules], JSON_THROW_ON_ERROR),
+            'routing_json' => json_encode(['rules' => $unsortedRules], JSON_THROW_ON_ERROR),
         ];
         $resource = $this->postJson(route('xray-site-routings.store'), $routePayload)
             ->assertCreated()->assertJsonPath('resource.routing.rules', $rules)
             ->json('resource');
+        $shared = XrayRouting::query()->findOrFail($resource['id']);
+        $this->assertSame($domains, $shared->rules[0]['domain']);
+        $shared->update(['rules' => $unsortedRules]);
         $managed = XrayRouting::query()->create([
             'name' => 'Managed rule',
             'outbound' => 'direct',
             'rules' => ['domain' => ['domain:managed.test']],
             'is_active' => true,
         ]);
+        $editUrl = route('xray-routings.edit', $resource['id']);
+        $this->get(route('xray-routings.index'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('XrayRoutings/Index')
+                ->has('routings.data', 2)
+                ->where('routings.data.0.id', $resource['id'])
+                ->where('routings.data.0.outbound', null)
+                ->where('routings.data.0.rules', $rules)
+                ->where('routings.data.0.links.edit', $editUrl)
+                ->where('routings.data.0.links.update', $resource['update_url'])
+                ->where('routings.data.1.id', $managed->id)
+            );
+        $editPage = $this->get($editUrl)
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('XrayRoutings/Edit')
+                ->where('site_routing.id', $resource['id'])
+                ->where('site_routing.routing.rules', $rules)
+                ->where('site_routing.update_url', $resource['update_url'])
+                ->has('linked_configs', 0)
+            );
         $configPayload = [
             'name' => 'Custom config',
             'slug' => 'first',
@@ -287,6 +315,7 @@ class XrayCustomConfigControllerTest extends TestCase
             ->assertInertia(fn (Assert $page) => $page
                 ->where('config.site_routing_ids', [$managed->id, $resource['id']])
                 ->has('site_routings', 2)
+                ->where('site_routings.0.id', $resource['id'])
                 ->missing('targets.routings')
             );
         $this->postJson(route('xray-custom-configs.preview-edit-draft', $first), [
@@ -294,30 +323,99 @@ class XrayCustomConfigControllerTest extends TestCase
             'site_routing_ids' => [$resource['id']],
         ])->assertOk()
             ->assertJsonCount(3, 'content.0.routing.rules')
-            ->assertJsonPath('content.0.routing.rules.0.domain', ['domain:ozon.ru', 'domain:wb.ru'])
+            ->assertJsonPath('content.0.routing.rules.0.domain', $domains)
             ->assertJsonPath('content.0.routing.rules.2.balancerTag', 'main');
         $this->assertSame([$managed->id, $resource['id']], $first->siteRoutings->modelKeys());
 
-        $rules[0]['domain'] = ['domain:changed.test'];
-        $this->putJson($resource['update_url'], [
+        $rules[0]['domain'] = ['geosite:category-b', 'domain:changed.test'];
+        $this->putJson($editPage->inertiaProps('site_routing.update_url'), [
             ...$routePayload,
             'routing_json' => json_encode(['rules' => $rules], JSON_THROW_ON_ERROR),
-        ])->assertOk();
+        ])->assertOk()->assertJsonPath('resource.routing.rules.0.domain', ['domain:changed.test', 'geosite:category-b']);
+        $this->assertSame(['domain:changed.test', 'geosite:category-b'], $shared->fresh()->rules[0]['domain']);
         foreach ([$first, $second] as $config) {
             $this->postJson(route('xray-custom-configs.preview', $config))
                 ->assertOk()
                 ->assertJsonCount(4, 'content.0.routing.rules')
                 ->assertJsonPath('content.0.routing.rules.0.domain', ['domain:managed.test'])
-                ->assertJsonPath('content.0.routing.rules.1.domain', ['domain:changed.test'])
+                ->assertJsonPath('content.0.routing.rules.1.domain', ['domain:changed.test', 'geosite:category-b'])
                 ->assertJsonPath('content.0.routing.rules.2.outboundTag', 'block')
                 ->assertJsonPath('content.0.routing.rules.3.network', 'tcp,udp')
                 ->assertJsonPath('content.0.routing.rules.3.balancerTag', 'main');
         }
 
+        $replacement = XrayRouting::query()->create([
+            'name' => 'Replacement route',
+            'rules' => [['type' => 'field', 'domain' => ['domain:replacement.test'], 'outboundTag' => 'direct']],
+        ]);
+        $replacementIds = [$managed->id, $replacement->id];
+        $this->put(route('xray-custom-configs.update', $first), [...$configPayload, 'site_routing_ids' => $replacementIds])
+            ->assertSessionHasNoErrors()->assertRedirect();
+        $this->assertSame($replacementIds, $first->fresh()->siteRoutings->modelKeys());
+        $this->postJson(route('xray-custom-configs.preview', $first))
+            ->assertOk()
+            ->assertJsonPath('content.0.routing.rules.0.domain', ['domain:managed.test'])
+            ->assertJsonPath('content.0.routing.rules.1.domain', ['domain:replacement.test']);
+
         $this->put(route('xray-custom-configs.update', $first), [...$configPayload, 'site_routing_ids' => []])
             ->assertSessionHasNoErrors()->assertRedirect();
         $this->assertSame([], $first->fresh()->siteRoutings->modelKeys());
         $this->assertSame([$managed->id, $resource['id']], $second->siteRoutings->modelKeys());
+    }
+
+    public function test_routing_edit_lists_linked_custom_configs_and_their_status(): void
+    {
+        $admin = User::factory()->create(['is_admin' => true]);
+        $siteRoute = XrayRouting::query()->create([
+            'name' => 'Shared sites',
+            'rules' => [['type' => 'field', 'domain' => ['domain:example.org'], 'outboundTag' => 'direct']],
+        ]);
+        $subscriptionRule = XrayRouting::query()->create([
+            'name' => 'Subscription rule',
+            'outbound' => 'direct',
+            'rules' => ['domain' => ['domain:example.org']],
+        ]);
+        $disabled = XrayCustomConfig::query()->create([
+            'name' => 'Beta',
+            'slug' => 'beta',
+            'is_active' => false,
+        ]);
+        $active = XrayCustomConfig::query()->create([
+            'name' => 'Alpha',
+            'slug' => 'alpha',
+            'is_active' => true,
+        ]);
+        $disabled->siteRoutings()->attach($siteRoute, ['sort_order' => 0]);
+        $active->siteRoutings()->attach([
+            $siteRoute->id => ['sort_order' => 0],
+            $subscriptionRule->id => ['sort_order' => 1],
+        ]);
+
+        $activeConfig = [
+            'id' => $active->id,
+            'name' => 'Alpha',
+            'is_active' => true,
+            'edit_url' => route('xray-custom-configs.edit', $active),
+        ];
+        $disabledConfig = [
+            'id' => $disabled->id,
+            'name' => 'Beta',
+            'is_active' => false,
+            'edit_url' => route('xray-custom-configs.edit', $disabled),
+        ];
+
+        $this->actingAs($admin)
+            ->get(route('xray-routings.edit', $siteRoute))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('linked_configs', [$activeConfig, $disabledConfig]));
+        $this->get(route('xray-routings.edit', $subscriptionRule))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('linked_configs', [$activeConfig]));
+
+        $active->siteRoutings()->detach($siteRoute);
+        $this->get(route('xray-routings.edit', $siteRoute))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('linked_configs', [$disabledConfig]));
     }
 
     public function test_site_routing_requires_an_object_with_one_target_per_rule(): void

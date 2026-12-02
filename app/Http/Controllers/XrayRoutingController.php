@@ -9,27 +9,29 @@ use App\DTOs\XrayRouting\XrayRoutingData;
 use App\Enums\XrayRoutingOutbound;
 use App\Http\Requests\XrayRouting\ImportXrayRoutingSettingsRequest;
 use App\Http\Requests\XrayRouting\UpdateXrayRoutingRequest;
+use App\Http\Resources\XraySiteRoutingResource;
 use App\Models\XrayJsonSetting;
 use App\Models\Proxy;
 use App\Models\XrayRouting;
 use App\Models\XrayInbound;
 use App\Models\Server;
 use App\Models\VlessExternalSubscription;
+use App\Models\XrayCustomConfig;
 use App\Services\Subscriptions\RoscomVpnJsonSettingsImporter;
+use App\Support\XrayRuleMatchers;
 use Illuminate\Http\RedirectResponse;
-use Illuminate\Http\Request;
+use Inertia\Response;
 use RuntimeException;
 
 class XrayRoutingController extends Controller
 {
-    public function index(Request $request)
+    public function index(): Response
     {
         $activeSettings = XrayJsonSetting::query()
             ->latestActive()
             ->first();
 
         $routings = XrayRouting::query()
-            ->managed()
             ->ordered()
             ->paginate(15)
             ->withQueryString();
@@ -47,28 +49,13 @@ class XrayRoutingController extends Controller
                 'imported_at' => $activeSettings->imported_at?->toDateTimeString(),
                 'created_at' => $activeSettings->created_at?->toDateTimeString(),
             ] : null,
-            'routings' => $routings->through(function (XrayRouting $routing): array {
-                $outbound = $routing->outbound;
-
-                return [
-                    'id' => $routing->id,
-                    'name' => $routing->name,
-                    'description' => $routing->description,
-                    'outbound' => $outbound instanceof XrayRoutingOutbound ? $outbound->value : (string) $outbound,
-                    'subscription_types' => $routing->subscription_types,
-                    'xray_inbound_ids' => $routing->xray_inbound_ids,
-                    'external_subscription_config_ids' => $routing->external_subscription_config_ids,
-                    'proxy_ids' => $routing->proxy_ids,
-                    'is_global' => $routing->is_global,
-                    'rules' => $routing->rules,
-                    'sort_order' => $routing->sort_order,
-                    'is_active' => $routing->is_active,
-                    'links' => [
-                        'edit' => route('xray-routings.edit', $routing),
-                        'update' => route('xray-routings.update', $routing),
-                    ],
-                ];
-            })->toArray(),
+            'routings' => $routings->through(fn (XrayRouting $routing): array => [
+                ...$this->routingPayload($routing),
+                'links' => [
+                    'edit' => route('xray-routings.edit', $routing),
+                    'update' => route($routing->outbound === null ? 'xray-site-routings.update' : 'xray-routings.update', $routing),
+                ],
+            ])->toArray(),
         ]);
     }
 
@@ -95,14 +82,29 @@ class XrayRoutingController extends Controller
             ->with('success', 'Правило маршрутизации Xray создано.');
     }
 
-    public function edit(XrayRouting $xrayRouting)
+    public function edit(XrayRouting $xrayRouting): Response
     {
-        abort_if($xrayRouting->outbound === null, 404);
+        $form = $xrayRouting->outbound === null
+            ? [
+                'index_url' => route('xray-routings.index'),
+                'site_routing' => (new XraySiteRoutingResource($xrayRouting))->resolve(),
+            ]
+            : [
+                ...$this->formProps(),
+                'submit_url' => route('xray-routings.update', $xrayRouting),
+                'routing' => $this->routingPayload($xrayRouting),
+            ];
 
         return $this->inertia('XrayRoutings/Edit', [
-            ...$this->formProps(),
-            'submit_url' => route('xray-routings.update', $xrayRouting),
-            'routing' => $this->routingPayload($xrayRouting),
+            ...$form,
+            'linked_configs' => $xrayRouting->customConfigs()
+                ->get(['xray_custom_configs.id', 'xray_custom_configs.name', 'xray_custom_configs.is_active'])
+                ->map(fn (XrayCustomConfig $config): array => [
+                    'id' => $config->id,
+                    'name' => $config->name,
+                    'is_active' => $config->is_active,
+                    'edit_url' => route('xray-custom-configs.edit', $config),
+                ])->all(),
         ]);
     }
 
@@ -193,19 +195,19 @@ class XrayRoutingController extends Controller
      */
     private function routingPayload(XrayRouting $routing): array
     {
-        $outbound = $routing->outbound;
-
         return [
             'id' => $routing->id,
             'name' => $routing->name,
             'description' => $routing->description,
-            'outbound' => $outbound instanceof XrayRoutingOutbound ? $outbound->value : (string) $outbound,
+            'outbound' => $routing->outbound?->value,
             'subscription_types' => $routing->subscription_types,
             'xray_inbound_ids' => $routing->xray_inbound_ids,
             'external_subscription_config_ids' => $routing->external_subscription_config_ids,
             'proxy_ids' => $routing->proxy_ids,
             'is_global' => $routing->is_global,
-            'rules' => $routing->rules,
+            'rules' => $routing->outbound === null
+                ? array_map(XrayRuleMatchers::sort(...), $routing->rules)
+                : XrayRuleMatchers::sort($routing->rules),
             'sort_order' => $routing->sort_order,
             'is_active' => $routing->is_active,
         ];

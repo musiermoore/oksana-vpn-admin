@@ -266,6 +266,11 @@ final class SubscriptionTypePreviewTest extends TestCase
             'is_active' => true, 'strategy' => 'leastPing',
         ]);
 
+        $profile->outboundGroups()->create([
+            'name' => 'Configured selection', 'tag' => 'configured-proxy', 'proxy_ids' => [$proxy->id],
+            'is_active' => true, 'strategy' => 'leastLoad', 'strategy_settings' => ['expected' => 2],
+        ]);
+
         $payload = $this->typePayload([[
             'source_type' => 'xray_custom_config', 'source_id' => $profile->id, 'sort_order' => 0,
             'is_enabled' => true, 'is_free' => true,
@@ -292,10 +297,19 @@ final class SubscriptionTypePreviewTest extends TestCase
 
         $link = route('subscription-types.show', $payload['slug']);
         $this->app['auth']->forgetGuards();
-        $this->getJson($link)->assertOk()->assertJsonCount(1)
+        $response = $this->getJson($link)->assertOk()->assertJsonCount(1)
             ->assertSee('selected-proxy.example.test')->assertDontSee('unselected-proxy.example.test')->assertDontSee('192.0.2.1')
             ->assertSee($shared->uuid)->assertDontSee($probe->uuid)->assertDontSee('ordinary-user-key')
             ->assertDontSee($health->uuid)->assertHeaderMissing('subscription-userinfo');
+
+        $profile = json_decode($response->getContent(), associative: false, flags: JSON_THROW_ON_ERROR)[0];
+        $strategies = array_column($profile->routing->balancers, 'strategy', 'tag');
+        $this->assertSame('leastPing', $strategies['free-proxy']->type);
+        $this->assertInstanceOf(\stdClass::class, $strategies['free-proxy']->settings);
+        $this->assertSame([], get_object_vars($strategies['free-proxy']->settings));
+        $this->assertSame('leastLoad', $strategies['configured-proxy']->type);
+        $this->assertSame(2, $strategies['configured-proxy']->settings->expected);
+        $this->assertSame(['free-proxy-'], array_column($profile->routing->balancers, 'selector', 'tag')['free-proxy']);
 
         $service->forceFill(['uuid' => fake()->uuid()])->save();
         $this->getJson($link)->assertOk()->assertExactJson([]);

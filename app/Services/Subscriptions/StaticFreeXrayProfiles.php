@@ -105,7 +105,8 @@ final class StaticFreeXrayProfiles
         }
 
         $content = $profiles->sortBy('order')
-            ->flatMap(fn (array $entry): array => json_decode($entry['json'], true, flags: JSON_THROW_ON_ERROR))
+            // Keep nested JSON objects intact: an empty Xray strategy settings object is not a list.
+            ->flatMap(fn (array $entry): array => json_decode($entry['json'], associative: false, flags: JSON_THROW_ON_ERROR))
             ->values()->all();
 
         return new SubscriptionBuildResult(

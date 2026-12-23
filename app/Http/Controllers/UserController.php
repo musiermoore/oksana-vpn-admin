@@ -125,7 +125,7 @@ class UserController extends Controller
                 ])
                 ->values(),
             'xray_custom_config_price_store_url' => route('users.xray-custom-config-prices.store', $user),
-            'subscription_links' => [
+            'subscription_links' => $user->is_free_source_user ? null : [
                 'standard' => $this->vlessDeepLinks->getConnectUrl($user),
                 'connect_v2' => $this->vlessDeepLinks->getConnectV2Url($user),
                 'whitelist' => $this->vlessDeepLinks->getConnectUrlForRoute($user, 'vless.connect-wl'),

@@ -18,6 +18,7 @@ class UserData extends Data
         public int $maxDevices = 0,
         public int $trafficLimitBytes = 0,
         public ?string $subscriptionExpiresAt = null,
+        public bool $isFreeSourceUser = false,
     ) {}
 
     public function toArray(): array

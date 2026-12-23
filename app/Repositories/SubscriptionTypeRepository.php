@@ -42,9 +42,11 @@ final class SubscriptionTypeRepository
     }
 
     /** @param list<int> $configIds */
-    public function assignCustomConfigsToHealthCheckUser(array $configIds): bool
+    public function assignCustomConfigsToSourceUser(array $configIds, ?int $sourceUserId = null): bool
     {
-        $userId = User::query()->where('is_health_check_user', true)->value('id');
+        $userId = $sourceUserId === null
+            ? User::query()->where('is_health_check_user', true)->value('id')
+            : User::query()->freeSourceAccounts()->whereKey($sourceUserId)->value('id');
 
         if ($userId === null) {
             return false;

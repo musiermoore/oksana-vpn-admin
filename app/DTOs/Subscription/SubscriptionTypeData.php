@@ -20,12 +20,14 @@ final class SubscriptionTypeData extends Data
         public bool $requiresUserToken,
         public bool $showExpiredPlaceholder,
         public array $items,
+        public ?int $freeSourceUserId = null,
     ) {}
 
-    /** @return array{name:string,slug:string,kind:string,format:string,is_active:bool,requires_user_token:bool,show_expired_placeholder:bool} */
+    /** @return array{name:string,slug:string,kind:string,format:string,is_active:bool,requires_user_token:bool,show_expired_placeholder:bool,free_source_user_id:?int} */
     public function toModelAttributes(): array
     {
         return [
+            'free_source_user_id' => $this->freeSourceUserId,
             'name' => $this->name,
             'slug' => $this->slug,
             'kind' => $this->kind,

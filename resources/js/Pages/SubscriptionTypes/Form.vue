@@ -5,6 +5,7 @@ import { computed, ref, watch } from 'vue';
 const props = defineProps({
     type: { type: Object, default: null },
     catalog: { type: Array, default: () => [] },
+    freeSourceAccounts: { type: Array, default: () => [] },
 });
 
 const page = usePage();
@@ -19,6 +20,7 @@ const localType = ref(props.type
         format: 'uri',
         is_active: true,
         requires_user_token: true,
+        free_source_user_id: null,
         show_expired_placeholder: true,
         is_system: false,
         items: [],
@@ -99,11 +101,21 @@ function sourceFormatConflict(source) {
 }
 const isStaticFreeJson = computed(() => !localType.value.requires_user_token
     && localType.value.kind === 'connect_free' && localType.value.format === 'json');
+const freeAccountOptions = computed(() => [
+    { value: null, label: 'Health-check (только внешние источники)' },
+    ...props.freeSourceAccounts,
+]);
+const hasMissingFreeAccount = computed(() => isStaticFreeJson.value && localType.value.free_source_user_id != null
+    && !props.freeSourceAccounts.some((account) => account.value === localType.value.free_source_user_id));
+function canPublishStatic(source) {
+    return source.can_publish_static === true || (source.needs_free_source_account === true
+        && localType.value.free_source_user_id != null && !hasMissingFreeAccount.value);
+}
 function staticSourceConflict(source, isFree = false) {
     if (localType.value.requires_user_token) return false;
     if (source.source_type === 'external_subscription') return !isFree && source.is_free !== true;
     return !(source.source_type === 'xray_custom_config'
-        && isStaticFreeJson.value && source.can_publish_static === true && isFree);
+        && isStaticFreeJson.value && canPublishStatic(source) && isFree);
 }
 const sourceGroups = computed(() => props.catalog.reduce((groups, source) => {
     (groups[source.group] ??= []).push(source);
@@ -136,6 +148,7 @@ const canSave = computed(() => Boolean(localType.value.name.trim())
     && !saving.value
     && !hasFormatConflict.value
     && !hasStaticSourceConflict.value
+    && !hasMissingFreeAccount.value
     && (!isEdit.value || hasChanges.value));
 
 watch(() => localType.value.requires_user_token, (requiresUserToken) => {
@@ -217,6 +230,7 @@ const saveType = () => {
     if (!canSave.value) return;
 
     const payload = {
+        free_source_user_id: isStaticFreeJson.value ? localType.value.free_source_user_id : null,
         name: localType.value.name,
         slug: localType.value.slug,
         kind: localType.value.kind,
@@ -277,6 +291,7 @@ const previewRequest = computed(() => {
         format,
         requires_user_token,
         show_expired_placeholder: requires_user_token && show_expired_placeholder,
+        free_source_user_id: isStaticFreeJson.value ? localType.value.free_source_user_id : null,
         items: selectedItems.value.map(orderedItemData),
     };
 
@@ -312,6 +327,7 @@ watch(previewRequest, (request, previousRequest, onCleanup) => {
             if (controller.signal.aborted) return;
             previewResult.value = null;
             previewError.value = error.response?.data?.errors?.audience?.[0]
+                ?? Object.values(error.response?.data?.errors ?? {}).flat()[0]
                 ?? error.response?.data?.message
                 ?? 'Не удалось собрать предпросмотр.';
         } finally {
@@ -412,13 +428,20 @@ watch(previewRequest, (request, previousRequest, onCleanup) => {
         <p v-if="localType.requires_user_token" class="hint">UUID передаётся в параметре <code>token</code>. Существующие /connect и /connect-v2 продолжают работать без изменений.</p>
     </section>
 
-    <section class="page-card stack">
+    <section class="page-card stack source-composition">
         <div class="page-header">
             <div>
                 <h2>2. Наполнение подписки</h2>
                 <p>Выбирайте источники в списке, затем меняйте порядок перетаскиванием или номером позиции. Соседние источники сдвинутся автоматически.</p>
             </div>
         </div>
+
+        <label v-if="isStaticFreeJson" class="field">
+            <span>Аккаунт для узлов Free</span>
+            <AppSelect v-model="localType.free_source_user_id" :options="freeAccountOptions" filter placeholder="Health-check (только внешние источники)" />
+            <small>Для локальных узлов и прокси нужен отдельный служебный аккаунт без пользовательских токенов. <a href="/users/create" target="_blank" rel="noopener">Создать аккаунт</a></small>
+            <small v-if="hasMissingFreeAccount || errors.free_source_user_id" class="field-error">{{ errors.free_source_user_id ?? 'Выбранный аккаунт больше недоступен. Выберите другой.' }}</small>
+        </label>
 
         <label class="field">
             <span>Источники в наполнении</span>
@@ -429,6 +452,7 @@ watch(previewRequest, (request, previousRequest, onCleanup) => {
                 option-value="value"
                 option-group-label="label"
                 option-group-children="items"
+                class="source-picker"
                 display="chip"
                 filter
                 fluid
@@ -436,7 +460,7 @@ watch(previewRequest, (request, previousRequest, onCleanup) => {
                 placeholder="Выберите один или несколько источников"
             />
         </label>
-        <p v-if="isStaticFreeJson" class="hint">Без токена доступны бесплатные внешние подписки и активные публичные бесплатные Xray-профили с готовыми бесплатными внешними узлами. Для Xray отметьте Free и включите строку. Личные узлы служебного пользователя не выдаются.</p>
+        <p v-if="isStaticFreeJson" class="hint">Для выдачи без токена включите публичный бесплатный Xray-профиль и отметьте Free. Для прокси и локальных узлов привяжите к выбранному аккаунту отдельные VPN-ключи Free. Ключи мониторинга не выдаются.</p>
         <p v-else-if="!localType.requires_user_token" class="hint">Для статической ссылки включите бесплатную внешнюю подписку. Чтобы включить публичный Xray без токена, выберите тип Free и формат Xray JSON.</p>
         <p v-if="hasStaticSourceConflict" class="form-error">Включите хотя бы один допустимый бесплатный источник и выключите несовместимые источники.</p>
         <p v-for="(message, field) in errors" v-show="field === 'items' || field.startsWith('items.')" :key="field" class="form-error">{{ message }}</p>
@@ -475,11 +499,11 @@ watch(previewRequest, (request, previousRequest, onCleanup) => {
                         >{{ item.is_free ? 'Бесплатная в этой подписке' : sourceAccessBadge(item.source).label }}</span>
                     </span>
                     <small>{{ item.source?.group ?? item.source_type }}<template v-if="item.source?.detail"> · {{ item.source.detail }}</template></small>
+                    <span v-if="isStaticFreeJson && item.source_type === 'xray_custom_config' && (!item.source || !canPublishStatic(item.source))" class="source-state">{{ item.source?.static_publish_warning ?? 'Профиль Xray не найден.' }}</span>
+                    <span v-if="item.is_enabled === false" class="source-state">Выключен в этой подписке</span>
+                    <span v-else-if="item.source && !item.source.active" class="source-state">Источник выключен глобально</span>
+                    <span v-else-if="item.source?.source_type === 'external_subscription' && item.source.ready === false" class="source-state">Источник не готов: доступен только администратору</span>
                 </span>
-                <span v-if="isStaticFreeJson && item.source_type === 'xray_custom_config' && !item.source?.can_publish_static" class="source-state">Для публичной выдачи нужен активный публичный бесплатный профиль только с готовыми бесплатными внешними узлами.</span>
-                <span v-if="item.is_enabled === false" class="source-state">Выключен в этой подписке</span>
-                <span v-else-if="item.source && !item.source.active" class="source-state">Источник выключен глобально</span>
-                <span v-else-if="item.source?.source_type === 'external_subscription' && item.source.ready === false" class="source-state">Источник не готов: доступен только администратору</span>
                 <div class="source-actions">
                     <label class="type-toggle" title="Включить источник в выдачу этой подписки">
                         <AppCheckbox :model-value="item.is_enabled !== false" @update:model-value="setItemEnabled(item.key, $event)" />
@@ -646,6 +670,16 @@ watch(previewRequest, (request, previousRequest, onCleanup) => {
 .type-toggle-copy small { color: var(--muted, #687386); }
 .static-link-preview { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 
+.source-composition { grid-template-columns: minmax(0, 1fr); }
+.source-composition .field { min-width: 0; }
+.source-picker { min-width: 0; max-width: 100%; }
+.source-picker :deep(.p-multiselect-label-container),
+.source-picker :deep(.p-multiselect-chip-item),
+.source-picker :deep(.p-multiselect-chip),
+.source-picker :deep(.p-chip-label) { min-width: 0; max-width: 100%; }
+.source-picker :deep(.p-chip-label) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.source-picker :deep(.p-chip-remove-icon) { flex-shrink: 0; }
+
 .subscription-source-list,
 .preview-user-results {
     display: grid;
@@ -653,9 +687,11 @@ watch(previewRequest, (request, previousRequest, onCleanup) => {
 }
 
 .subscription-source-row {
-    display: flex;
-    align-items: center;
-    gap: 12px;
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    align-items: start;
+    min-width: 0;
+    gap: 10px 12px;
     padding: 12px 14px;
     border: 1px solid rgba(148, 163, 184, .32);
     border-radius: 12px;
@@ -678,13 +714,14 @@ watch(previewRequest, (request, previousRequest, onCleanup) => {
 }
 
 .source-handle { color: var(--muted, #687386); }
-.source-copy { min-width: 0; flex: 1; display: grid; gap: 4px; }
+.source-copy { min-width: 0; display: grid; gap: 4px; overflow-wrap: anywhere; }
 .source-copy-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .source-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; background: rgba(180, 83, 9, .1); color: #9a5b16; font-size: .75rem; font-weight: 600; }
 .source-badge--free { background: rgba(5, 150, 105, .12); color: #087450; }
 .source-copy small, .hint { color: var(--muted, #687386); }
 .source-state { color: #a16449; font-size: .85rem; }
-.source-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.source-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
+.source-actions .type-toggle { flex-shrink: 0; white-space: nowrap; }
 .source-free { gap: 6px; margin-right: 6px; }
 
 .preview-user-results {
@@ -728,14 +765,18 @@ watch(previewRequest, (request, previousRequest, onCleanup) => {
 .preview-result details summary { cursor: pointer; color: var(--muted, #687386); }
 .form-footer { padding-bottom: 10px; }
 
+@media (max-width: 1040px) {
+    .subscription-source-row { grid-template-columns: auto auto minmax(0, 1fr); }
+    .source-actions { grid-column: 1 / -1; }
+}
+
 @media (max-width: 650px) {
-    .subscription-source-row,
     .preview-user-option {
         align-items: flex-start;
         flex-direction: column;
     }
 
-    .source-actions { width: 100%; justify-content: flex-end; }
+    .source-actions { justify-content: flex-start; }
     .preview-user-status { text-align: left; }
     .link-preview,
     .preview-search-row {

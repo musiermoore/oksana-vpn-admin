@@ -44,6 +44,7 @@ final class SubscriptionType extends Model
         'format',
         'is_active',
         'requires_user_token',
+        'free_source_user_id',
         'show_expired_placeholder',
     ];
 
@@ -54,6 +55,7 @@ final class SubscriptionType extends Model
             'requires_user_token' => 'boolean',
             'show_expired_placeholder' => 'boolean',
             'is_system' => 'boolean',
+            'free_source_user_id' => 'integer',
         ];
     }
 

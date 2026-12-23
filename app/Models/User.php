@@ -70,10 +70,21 @@ class User extends Authenticatable
             'password' => 'hashed',
             'balance' => 'float',
             'is_health_check_user' => 'boolean',
+            'is_free_source_user' => 'boolean',
             'referral_accumulated_discount_percent' => 'integer',
             'subscription_expires_at' => 'datetime',
             'welcome_text_seen_at' => 'datetime',
         ];
+    }
+
+    public function scopeFreeSourceAccounts(Builder $query): Builder
+    {
+        return $query->where('is_free_source_user', true)->where('is_active', true)
+            ->where(fn (Builder $query) => $query->where('is_admin', false)->orWhereNull('is_admin'))
+            ->where(fn (Builder $query) => $query->where('is_health_check_user', false)->orWhereNull('is_health_check_user'))
+            ->whereNull(['uuid', 'login', 'password', 'telegram', 'telegram_id'])
+            ->whereDoesntHave('tokens')
+            ->whereDoesntHave('telegramAppTokens');
     }
 
     public function referrer(): BelongsTo

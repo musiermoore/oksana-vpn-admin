@@ -9,6 +9,7 @@ use App\Http\Requests\Subscription\SaveSubscriptionTypeRequest;
 use App\Models\Proxy;
 use App\Models\Server;
 use App\Models\SubscriptionType;
+use App\Models\User;
 use App\Models\VlessExternalSubscription;
 use App\Models\XrayCustomConfig;
 use App\Services\Crud\SubscriptionTypeCrudService;
@@ -47,6 +48,7 @@ final class SubscriptionTypeController extends Controller
     {
         return $this->inertia('SubscriptionTypes/Create', [
             'catalog' => $this->sourceCatalog($staticFreeXray),
+            'free_source_accounts' => $this->freeSourceAccounts(),
         ]);
     }
 
@@ -55,6 +57,7 @@ final class SubscriptionTypeController extends Controller
         return $this->inertia('SubscriptionTypes/Edit', [
             'type' => $this->typeData($subscriptionType->load('items')),
             'catalog' => $this->sourceCatalog($staticFreeXray),
+            'free_source_accounts' => $this->freeSourceAccounts(),
         ]);
     }
 
@@ -123,6 +126,7 @@ final class SubscriptionTypeController extends Controller
             'format' => (string) $type->format,
             'is_active' => (bool) $type->is_active,
             'requires_user_token' => (bool) $type->requires_user_token,
+            'free_source_user_id' => $type->free_source_user_id,
             'show_expired_placeholder' => (bool) $type->show_expired_placeholder,
             'is_system' => (bool) $type->is_system,
             'items' => $type->items->map(fn ($item): array => [
@@ -133,6 +137,14 @@ final class SubscriptionTypeController extends Controller
                 'is_enabled' => (bool) $item->is_enabled,
             ])->values()->all(),
         ];
+    }
+
+    /** @return list<array{value:int,label:string}> */
+    private function freeSourceAccounts(): array
+    {
+        return User::query()->freeSourceAccounts()->orderBy('name')->orderBy('id')->get(['id', 'name'])
+            ->map(fn (User $user): array => ['value' => (int) $user->id, 'label' => $user->name.' #'.$user->id])
+            ->all();
     }
 
     /** @return array<int, array<string, mixed>> */
@@ -154,7 +166,7 @@ final class SubscriptionTypeController extends Controller
         $customConfigs = XrayCustomConfig::query()
             ->ordered()
             ->get(['id', 'name', 'is_active', 'is_public', 'is_free']);
-        $staticCustomConfigs = $staticFreeXray->eligibleConfigs($customConfigs->modelKeys());
+        $staticCustomConfigs = $staticFreeXray->checkConfigs($customConfigs->modelKeys());
 
         return [
             ...$servers->map(fn (Server $server): array => [
@@ -197,7 +209,10 @@ final class SubscriptionTypeController extends Controller
                 'active' => (bool) $config->is_active,
                 'is_free' => (bool) $config->is_free,
                 'is_public' => (bool) $config->is_public,
-                'can_publish_static' => $staticCustomConfigs->has($config->id),
+                'can_publish_static' => $staticCustomConfigs->has($config->id) && $staticCustomConfigs[$config->id]['reason'] === null,
+                'needs_free_source_account' => in_array($staticCustomConfigs->get($config->id)['reason'] ?? null, ['local', 'proxy'], true),
+                'static_publish_warning' => ($reason = $staticCustomConfigs->get($config->id)['reason'] ?? null) === null
+                    ? null : $staticFreeXray->errorMessage($reason),
                 'edit_url' => route('xray-custom-configs.edit', $config),
             ])->all(),
         ];

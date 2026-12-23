@@ -144,6 +144,7 @@ class DisableConfigsOfOverdueDebtorsCommand extends Command
     private function disableVlessConfigs(): void
     {
         $users = $this->getQuery()
+            ->whereNotIn('users.id', User::query()->freeSourceAccounts()->select('users.id'))
             ->whereHas('vlessConfigs', function ($query) {
                 $query
                     ->where('enable', '=', true)
@@ -184,6 +185,7 @@ class DisableConfigsOfOverdueDebtorsCommand extends Command
     private function enableVlessConfigs(): void
     {
         $users = $this->getQuery()
+            ->where('users.is_free_source_user', false)
             ->whereHas('vlessConfigs', function ($query) {
                 $query
                     ->where('enable', '=', false)

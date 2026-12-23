@@ -16,6 +16,12 @@ class UserCrudService
     {
         $user = $this->users->create($data->toArray());
 
+        if ($data->isFreeSourceUser) {
+            $user->forceFill(['is_free_source_user' => true])->save();
+
+            return $user;
+        }
+
         if ($data->createConfigs) {
             $user->createDefaultConfigs();
         }

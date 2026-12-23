@@ -37,6 +37,7 @@ final class SaveSubscriptionTypeRequest extends DataFormRequest
             'format' => ['required', Rule::in(SubscriptionType::FORMATS)],
             'is_active' => ['required', 'boolean'],
             'requires_user_token' => ['required', 'boolean'],
+            'free_source_user_id' => ['nullable', 'integer', 'min:1'],
             'show_expired_placeholder' => ['required', 'boolean'],
             'items' => ['present', 'array', 'max:500'],
             'items.*' => ['required', 'array:source_type,source_id,sort_order,is_free,is_enabled'],
@@ -58,6 +59,7 @@ final class SaveSubscriptionTypeRequest extends DataFormRequest
     public function withValidator(Validator $validator): void
     {
         $validator->after(function (Validator $validator): void {
+            $this->validateFreeSourceAccount($validator);
             $items = $this->input('items', []);
             $this->addMissingSourceErrors($validator, $items, SubscriptionTypeItem::SOURCE_SERVER, 'servers');
             $this->addMissingSourceErrors($validator, $items, SubscriptionTypeItem::SOURCE_PROXY, 'proxies');

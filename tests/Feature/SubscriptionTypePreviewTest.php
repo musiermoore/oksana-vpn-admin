@@ -5,10 +5,15 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Models\ConfigGroup;
+use App\Models\Proxy;
+use App\Models\Server;
+use App\Models\VlessConfig;
+use App\Models\XrayInbound;
 use App\Models\SubscriptionType;
 use App\Models\User;
 use App\Models\VlessExternalSubscription;
 use App\Models\XrayCustomConfig;
+use App\Services\Crud\VlessConfigCrudService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -234,6 +239,100 @@ final class SubscriptionTypePreviewTest extends TestCase
         $this->putJson(route('subscription-types.update', $type), $payload)
             ->assertUnprocessable()->assertJsonValidationErrors('items');
         $this->getJson($link)->assertOk()->assertExactJson([]);
+    }
+
+    public function test_free_service_account_publishes_only_selected_proxies_and_never_probe_credentials(): void
+    {
+        $service = new User(['name' => 'Dedicated Free', 'is_active' => true]);
+        $service->forceFill(['is_free_source_user' => true])->save();
+        $ordinary = $this->createUser();
+        $health = $this->createUser();
+        $health->forceFill(['is_health_check_user' => true])->save();
+        $server = Server::query()->create([
+            'name' => 'Local fixture', 'code' => 'FIX', 'ip' => '192.0.2.1', 'is_active' => true, 'type' => Server::TYPE_VLESS,
+        ]);
+        $inbound = XrayInbound::query()->create(['server_id' => $server->id, 'external_id' => 81, 'is_active' => true, 'is_public' => true]);
+        $proxy = $this->createProxyFixture($server, $inbound, 'selected-proxy.example.test', 8443);
+        $this->createProxyFixture($server, $inbound, 'unselected-proxy.example.test', 9443);
+        $shared = $this->createVlessFixture($service, $inbound, 'dedicated-free-key');
+        $probe = $this->createVlessFixture($service, $inbound, 'probe-key');
+        $inbound->healthCheck()->create(['probe_client_id' => $probe->uuid, 'probe_client_email' => $probe->name]);
+        $this->createVlessFixture($ordinary, $inbound, 'ordinary-user-key');
+        $external = $this->createSource('Unused external', true);
+        $profile = $this->createCustomConfig($external, true);
+        $profile->update(['is_free' => true, 'external_subscription_ids' => []]);
+        $profile->outboundGroups()->create([
+            'name' => 'Only selected proxy', 'tag' => 'free-proxy', 'proxy_ids' => [$proxy->id],
+            'is_active' => true, 'strategy' => 'leastPing',
+        ]);
+
+        $payload = $this->typePayload([[
+            'source_type' => 'xray_custom_config', 'source_id' => $profile->id, 'sort_order' => 0,
+            'is_enabled' => true, 'is_free' => true,
+        ]]);
+        $payload['kind'] = SubscriptionType::KIND_CONNECT_FREE;
+
+        $this->actingAs($this->createUser(isAdmin: true));
+        $this->postJson(route('subscription-types.store'), $payload)
+            ->assertUnprocessable()->assertJsonValidationErrors(['items.0.source_id' => 'В профиле выбраны прокси-узлы.']);
+        foreach ([$ordinary, $health] as $untrusted) {
+            $this->postJson(route('subscription-types.store'), [...$payload, 'free_source_user_id' => $untrusted->id])
+                ->assertUnprocessable()->assertJsonValidationErrors('free_source_user_id');
+        }
+
+        $payload['free_source_user_id'] = $service->id;
+        $this->postJson(route('subscription-types.preview-draft'), $payload)->assertOk()->assertJsonCount(1, 'profiles');
+        $this->post(route('subscription-types.store'), $payload)->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('subscription_types', ['slug' => $payload['slug'], 'free_source_user_id' => $service->id]);
+        $this->assertDatabaseHas('xray_custom_config_user', ['xray_custom_config_id' => $profile->id, 'user_id' => $service->id]);
+
+        $this->mock(VlessConfigCrudService::class)->shouldNotReceive('disable');
+        $this->artisan('configs:disable-overdue-debtors', ['user_id' => $service->id])->assertSuccessful();
+        $this->assertTrue($shared->refresh()->enable);
+
+        $link = route('subscription-types.show', $payload['slug']);
+        $this->app['auth']->forgetGuards();
+        $this->getJson($link)->assertOk()->assertJsonCount(1)
+            ->assertSee('selected-proxy.example.test')->assertDontSee('unselected-proxy.example.test')->assertDontSee('192.0.2.1')
+            ->assertSee($shared->uuid)->assertDontSee($probe->uuid)->assertDontSee('ordinary-user-key')
+            ->assertDontSee($health->uuid)->assertHeaderMissing('subscription-userinfo');
+
+        $service->forceFill(['uuid' => fake()->uuid()])->save();
+        $this->getJson($link)->assertOk()->assertExactJson([]);
+    }
+
+    public function test_admin_creates_a_dedicated_free_source_account_without_personal_access(): void
+    {
+        $this->actingAs($this->createUser(isAdmin: true));
+        $payload = ['name' => 'Free source fixture', 'join_at' => '2026-01-01', 'is_free_source_user' => true];
+        $this->postJson(route('users.store'), [...$payload, 'telegram' => '@ordinary'])
+            ->assertUnprocessable()->assertJsonValidationErrors('telegram');
+        $this->post(route('users.store'), $payload)->assertRedirect()->assertSessionHasNoErrors();
+
+        $account = User::query()->freeSourceAccounts()->where('name', $payload['name'])->firstOrFail();
+        $this->assertNull($account->uuid);
+        $this->assertNull($account->telegram_id);
+        $this->putJson(route('users.update', $account), [...$payload, 'is_active' => true, 'telegram' => '@ordinary'])
+            ->assertUnprocessable()->assertJsonValidationErrors('telegram');
+    }
+
+    private function createProxyFixture(Server $server, XrayInbound $inbound, string $host, int $port): Proxy
+    {
+        $proxy = Proxy::query()->create([
+            'name' => $host, 'server_id' => $server->id, 'xray_inbound_id' => $inbound->id, 'is_ready' => true,
+        ]);
+        $proxy->hosts()->create(['host' => $host, 'port' => $port, 'sort' => 0, 'is_active' => true]);
+
+        return $proxy;
+    }
+
+    private function createVlessFixture(User $user, XrayInbound $inbound, string $key): VlessConfig
+    {
+        return VlessConfig::query()->create([
+            'user_id' => $user->id, 'server_id' => $inbound->server_id, 'xray_inbound_id' => $inbound->id,
+            'name' => $key, 'uuid' => fake()->uuid(), 'port' => 443, 'is_active' => true, 'enable' => true,
+            'protocol' => 'vless', 'type' => 'tcp', 'encryption' => 'none', 'security' => 'none',
+        ]);
     }
 
     private function createUser(bool $isAdmin = false): User

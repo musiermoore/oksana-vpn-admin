@@ -7,9 +7,10 @@ defineOptions({ layout: AppLayout });
 defineProps({
     type: { type: Object, required: true },
     catalog: { type: Array, default: () => [] },
+    free_source_accounts: { type: Array, default: () => [] },
 });
 </script>
 
 <template>
-    <SubscriptionTypeForm :type="type" :catalog="catalog" />
+    <SubscriptionTypeForm :type="type" :catalog="catalog" :free-source-accounts="free_source_accounts" />
 </template>

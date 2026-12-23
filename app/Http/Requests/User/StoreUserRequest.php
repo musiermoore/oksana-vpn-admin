@@ -6,6 +6,7 @@ namespace App\Http\Requests\User;
 
 use App\DTOs\User\UserData;
 use App\Http\Requests\DataFormRequest;
+use Illuminate\Validation\Rule;
 
 class StoreUserRequest extends DataFormRequest
 {
@@ -18,7 +19,8 @@ class StoreUserRequest extends DataFormRequest
     {
         return [
             'name' => ['required', 'string', 'max:255'],
-            'telegram' => ['nullable', 'string', 'max:255'],
+            'telegram' => ['nullable', 'string', 'max:255', Rule::prohibitedIf(fn (): bool => $this->boolean('is_free_source_user'))],
+            'is_free_source_user' => ['sometimes', 'boolean'],
             'description' => ['nullable', 'string'],
             'join_at' => ['required', 'date'],
             'create_configs' => ['nullable', 'boolean'],

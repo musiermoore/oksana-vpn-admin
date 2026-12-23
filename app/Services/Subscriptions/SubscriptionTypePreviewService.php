@@ -27,6 +27,7 @@ final class SubscriptionTypePreviewService
             'format' => $data->format,
             'is_active' => true,
             'requires_user_token' => $requiresUserToken,
+            'free_source_user_id' => $data->freeSourceUserId,
             'show_expired_placeholder' => $data->showExpiredPlaceholder,
         ]);
         $items = collect($data->items)->values()->map(fn (array $item): SubscriptionTypeItem => new SubscriptionTypeItem([

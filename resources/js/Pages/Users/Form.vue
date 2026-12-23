@@ -58,6 +58,7 @@ const form = useForm({
     description: props.user?.description ?? '',
     join_at: props.user?.join_at ?? props.payments[0]?.start_date ?? '',
     create_configs: true,
+    is_free_source_user: props.user?.is_free_source_user ?? false,
     is_active: props.user?.is_active ?? true,
     max_devices: props.user?.max_devices ?? 10,
     traffic_limit_bytes: props.user?.traffic_limit_bytes ?? 0,
@@ -180,9 +181,14 @@ const setPriceForAssignment = (assignment) => {
                 <AppInput v-model="form.name" type="text" required />
             </label>
 
+            <label v-if="mode !== 'edit'" class="field">
+                <span>Служебный источник Free</span>
+                <AppCheckbox v-model="form.is_free_source_user" @update:model-value="(enabled) => { if (enabled) form.telegram = ''; }" />
+                <small>Отдельная учётная запись без Telegram. Привяжите к ней только новые VPN-ключи, предназначенные для общей выдачи Free.</small>
+            </label>
             <label class="field">
                 <span>Имя пользователя в Telegram</span>
-                <AppInput v-model="form.telegram" type="text" />
+                <AppInput v-model="form.telegram" type="text" :disabled="form.is_free_source_user" />
             </label>
 
             <label class="field">

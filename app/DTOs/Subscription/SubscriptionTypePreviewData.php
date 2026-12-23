@@ -17,5 +17,6 @@ final class SubscriptionTypePreviewData extends Data
         public array $items,
         public ?string $audience = null,
         public ?int $userId = null,
+        public ?int $freeSourceUserId = null,
     ) {}
 }

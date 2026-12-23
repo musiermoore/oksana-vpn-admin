@@ -13,6 +13,19 @@ use Illuminate\Validation\Validator;
 
 trait ValidatesStaticSubscriptionSources
 {
+    private function validateFreeSourceAccount(Validator $validator): void
+    {
+        if (! $this->filled('free_source_user_id')) {
+            return;
+        }
+
+        if ($this->boolean('requires_user_token') || $this->input('kind') !== SubscriptionType::KIND_CONNECT_FREE
+            || $this->input('format') !== SubscriptionType::FORMAT_JSON
+            || ! User::query()->freeSourceAccounts()->whereKey($this->integer('free_source_user_id'))->exists()) {
+            $validator->errors()->add('free_source_user_id', 'Выберите действующую служебную учётную запись Free без пользовательских токенов.');
+        }
+    }
+
     private function addStaticSourceErrors(Validator $validator, mixed $items): void
     {
         if (! is_array($items)) {
@@ -80,16 +93,24 @@ trait ValidatesStaticSubscriptionSources
             return;
         }
 
-        if (! User::query()->where('is_health_check_user', true)->exists()) {
+        $sourceId = $this->integer('free_source_user_id');
+        $source = $sourceId > 0 ? User::query()->freeSourceAccounts()->find($sourceId) : null;
+
+        if ($sourceId > 0 && $source === null) {
+            return;
+        }
+
+        if ($sourceId === 0 && ! User::query()->where('is_health_check_user', true)->exists()) {
             $validator->errors()->add('items', 'Для Xray в статическом Free нужен системный пользователь проверки доступности.');
 
             return;
         }
 
-        $available = app(StaticFreeXrayProfiles::class)->eligibleConfigs(array_values($customIds));
+        $profiles = app(StaticFreeXrayProfiles::class);
+        $checks = $profiles->checkConfigs(array_values($customIds), source: $source);
         foreach ($customIds as $index => $id) {
-            if (! $available->has($id)) {
-                $validator->errors()->add("items.{$index}.source_id", 'Для статического Free выберите активный публичный бесплатный Xray‑профиль только с готовыми бесплатными внешними узлами.');
+            if (! $checks->has($id) || $checks[$id]['reason'] !== null) {
+                $validator->errors()->add("items.{$index}.source_id", $profiles->errorMessage($checks[$id]['reason'] ?? null));
             }
         }
     }

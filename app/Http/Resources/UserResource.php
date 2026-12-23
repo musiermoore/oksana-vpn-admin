@@ -20,6 +20,7 @@ class UserResource extends JsonResource
             'balance' => (float) ($this->balance ?? 0),
             'is_active' => $this->is_active,
             'is_admin' => (bool) ($this->is_admin ?? false),
+            'is_free_source_user' => (bool) $this->is_free_source_user,
             'max_devices' => (int) ($this->max_devices ?? 0),
             'traffic_limit_bytes' => (int) ($this->traffic_limit_bytes ?? 0),
             'subscription_expires_at' => optional($this->subscription_expires_at)?->toAtomString(),

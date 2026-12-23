@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Enums\ExternalSubscriptionGeodataSource;
 use App\Enums\ExternalSubscriptionSourceFormat;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -28,6 +29,7 @@ class VlessExternalSubscription extends Model
         'except_pattern',
         'connect_name_prefix',
         'geodata_id',
+        'geodata_source',
         'include_in_main_subscription',
         'include_in_whitelist',
         'include_in_connect_v2',
@@ -36,6 +38,10 @@ class VlessExternalSubscription extends Model
         'is_ready',
         'last_synced_at',
         'last_sync_error',
+    ];
+
+    protected $attributes = [
+        'geodata_source' => 'source',
     ];
 
     protected function casts(): array
@@ -50,6 +56,7 @@ class VlessExternalSubscription extends Model
             'last_synced_at' => 'datetime',
             'sort_order' => 'integer',
             'source_format' => ExternalSubscriptionSourceFormat::class,
+            'geodata_source' => ExternalSubscriptionGeodataSource::class,
         ];
     }
 

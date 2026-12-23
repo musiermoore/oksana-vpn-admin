@@ -548,12 +548,14 @@ class ConnectJsonBuilder implements SubscriptionBuilder
 
         if ($customConfig === null) {
             $profileGeodata = is_array($profile['geodata'] ?? null) ? $profile['geodata'] : null;
-            $geodata = $this->geodataAssets->mergeSelectedGeodata(
+            $geodata = $this->geodataAssets->resolveExternalGeodata(
                 $profileGeodata,
                 $this->selectedGeodataForNode($node),
+                $this->settingsProvider->geodata(),
+                $node->meta['external_subscription_geodata_source'] ?? null,
             );
-            $geodata = $this->geodataAssets->mergeDefaultGeodata($geodata, $this->settingsProvider->geodata());
 
+            unset($profile['geodata']);
             if ($geodata !== null) {
                 $profile['geodata'] = $geodata;
             }

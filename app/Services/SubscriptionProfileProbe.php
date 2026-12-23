@@ -99,16 +99,18 @@ final class SubscriptionProfileProbe
             throw new \RuntimeException('External config did not produce a JSON client profile.');
         }
 
-        $geodata = $this->geodataAssets->mergeSelectedGeodata(
+        $geodata = $this->geodataAssets->resolveExternalGeodata(
             is_array($profile['geodata'] ?? null) ? $profile['geodata'] : null,
             $this->settingsProvider->geodataFromAssets(
                 is_array($node->meta['external_subscription_geodata_assets'] ?? null)
                     ? $node->meta['external_subscription_geodata_assets']
                     : null,
             ),
+            $this->settingsProvider->geodata(),
+            $node->meta['external_subscription_geodata_source'] ?? null,
         );
-        $geodata = $this->geodataAssets->mergeDefaultGeodata($geodata, $this->settingsProvider->geodata());
 
+        unset($profile['geodata']);
         if ($geodata !== null) {
             $profile['geodata'] = $geodata;
         }

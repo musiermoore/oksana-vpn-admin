@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\DTOs\VlessExternalSubscription;
 
 use App\DTOs\Data;
+use App\Enums\ExternalSubscriptionGeodataSource;
 
 class VlessExternalSubscriptionData extends Data
 {
@@ -26,6 +27,7 @@ class VlessExternalSubscriptionData extends Data
         public ?int $geodataId = null,
         public ?int $groupId = null,
         public ?string $subtitle = null,
+        public string $geodataSource = ExternalSubscriptionGeodataSource::Source->value,
     ) {}
 
     /**
@@ -44,6 +46,7 @@ class VlessExternalSubscriptionData extends Data
             'except_pattern' => $this->exceptPattern,
             'connect_name_prefix' => $this->connectNamePrefix,
             'geodata_id' => $this->geodataId,
+            'geodata_source' => $this->geodataSource,
             'include_in_main_subscription' => $this->includeInMainSubscription,
             'include_in_whitelist' => $this->includeInWhitelist,
             'include_in_connect_v2' => $this->includeInConnectV2,

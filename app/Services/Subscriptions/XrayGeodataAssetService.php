@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Subscriptions;
 
+use App\Enums\ExternalSubscriptionGeodataSource;
 use App\Models\XrayJsonSetting;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
@@ -51,60 +52,22 @@ class XrayGeodataAssetService
     }
 
     /**
-     * Explicitly selected subscription assets take precedence over assets from
-     * the upstream profile when both use the same local filename.
-     *
      * @param  array<string, mixed>|null  $profileGeodata
      * @param  array<string, mixed>|null  $selectedGeodata
+     * @param  array<string, mixed>|null  $globalGeodata
      * @return array<string, mixed>|null
      */
-    public function mergeSelectedGeodata(?array $profileGeodata, ?array $selectedGeodata): ?array
-    {
-        if ($selectedGeodata === null || $selectedGeodata === []) {
-            return $profileGeodata;
-        }
+    public function resolveExternalGeodata(
+        ?array $profileGeodata,
+        ?array $selectedGeodata,
+        ?array $globalGeodata,
+        ?string $source,
+    ): ?array {
+        $geodata = $source === ExternalSubscriptionGeodataSource::Admin->value
+            ? $selectedGeodata
+            : $this->mergeDefaultGeodata($profileGeodata, $selectedGeodata);
 
-        if ($profileGeodata === null || $profileGeodata === []) {
-            return $selectedGeodata;
-        }
-
-        $profileAssets = is_array($profileGeodata['assets'] ?? null) ? array_values($profileGeodata['assets']) : [];
-        $selectedAssets = is_array($selectedGeodata['assets'] ?? null) ? array_values($selectedGeodata['assets']) : [];
-        $selectedAssetsByFile = collect($selectedAssets)
-            ->filter(fn (mixed $asset): bool => is_array($asset) && (string) ($asset['file'] ?? '') !== '')
-            ->keyBy(fn (array $asset): string => (string) $asset['file']);
-        $mergedAssets = [];
-        $mergedFiles = [];
-
-        foreach ($profileAssets as $asset) {
-            $file = is_array($asset) ? (string) ($asset['file'] ?? '') : '';
-
-            if ($file !== '' && $selectedAssetsByFile->has($file)) {
-                $mergedAssets[] = $selectedAssetsByFile->get($file);
-                $mergedFiles[] = $file;
-
-                continue;
-            }
-
-            $mergedAssets[] = $asset;
-        }
-
-        foreach ($selectedAssets as $asset) {
-            $file = is_array($asset) ? (string) ($asset['file'] ?? '') : '';
-
-            if ($file === '' || in_array($file, $mergedFiles, true)) {
-                continue;
-            }
-
-            $mergedAssets[] = $asset;
-            $mergedFiles[] = $file;
-        }
-
-        return [
-            ...$selectedGeodata,
-            ...$profileGeodata,
-            'assets' => $mergedAssets,
-        ];
+        return $this->mergeDefaultGeodata($geodata, $globalGeodata);
     }
 
     /**

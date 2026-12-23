@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Requests\VlessExternalSubscription;
 
 use App\DTOs\VlessExternalSubscription\VlessExternalSubscriptionData;
+use App\Enums\ExternalSubscriptionGeodataSource;
 use App\Enums\ExternalSubscriptionSourceFormat;
 use App\Http\Requests\DataFormRequest;
 use App\Models\VlessExternalSubscription;
@@ -51,7 +52,8 @@ class StoreVlessExternalSubscriptionRequest extends DataFormRequest
                 },
             ],
             'connect_name_prefix' => ['nullable', 'string', 'max:255'],
-            'geodata_id' => ['nullable', 'integer', Rule::exists('xray_routing_geodata', 'id')],
+            'geodata_source' => ['required', Rule::enum(ExternalSubscriptionGeodataSource::class)],
+            'geodata_id' => ['required_if:geodata_source,admin', 'nullable', 'integer', Rule::exists('xray_routing_geodata', 'id')],
             'group_id' => ['nullable', 'integer', Rule::exists('config_groups', 'id')],
             'include_in_main_subscription' => ['required', 'boolean'],
             'include_in_whitelist' => ['required', 'boolean'],
@@ -64,8 +66,13 @@ class StoreVlessExternalSubscriptionRequest extends DataFormRequest
 
     protected function prepareForValidation(): void
     {
+        $subscription = $this->route('vlessExternalSubscription');
+
         $this->merge([
             'source_format' => $this->input('source_format', ExternalSubscriptionSourceFormat::Direct->value),
+            'geodata_source' => $this->input('geodata_source', $subscription instanceof VlessExternalSubscription
+                ? $subscription->geodata_source->value
+                : ExternalSubscriptionGeodataSource::Source->value),
             'group_id' => $this->input('group_id') ?: null,
         ]);
     }

@@ -2,6 +2,7 @@
 import { Head, Link, useForm } from '@inertiajs/vue3';
 import AppLayout from '../../Layouts/AppLayout.vue';
 import { ref } from 'vue';
+import GeodataDetails from './GeodataDetails.vue';
 
 defineOptions({ layout: AppLayout });
 
@@ -28,6 +29,7 @@ const form = useForm({
     except_pattern: props.subscription?.except_pattern ?? '',
     connect_name_prefix: props.subscription?.connect_name_prefix ?? '',
     geodata_id: props.subscription?.geodata_id ?? '',
+    geodata_source: props.subscription?.geodata_source ?? 'source',
     group_id: props.subscription?.group_id ?? '',
     include_in_main_subscription: props.subscription?.include_in_main_subscription ?? false,
     include_in_whitelist: props.subscription?.include_in_whitelist ?? true,
@@ -44,6 +46,14 @@ const regexHelpOpen = ref(false);
 const typeOptions = props.types;
 const sourceFormatOptions = props.source_formats;
 const geodataOptions = props.geodata;
+const geodataSourceOptions = [
+    { value: 'source', label: 'Из конфига с резервом' },
+    { value: 'admin', label: 'Из админки' },
+];
+const geodataResourceOptions = [
+    { value: '', label: 'Без выбранного источника' },
+    ...geodataOptions.map((item) => ({ value: item.id, label: item.name })),
+];
 const groupOptions = [{ value: '', label: 'Без группы' }, ...props.groups.map((group) => ({ value: group.id, label: group.name }))];
 
 const submit = () => props.method === 'patch'
@@ -131,9 +141,15 @@ const loadPreview = async () => {
             </label>
 
             <label class="field">
-                <span>Резервные геоданные</span>
-                <AppSelect v-model="form.geodata_id" :options="geodataOptions.map((item) => ({ value: item.id, label: item.name }))" placeholder="Без выбранного источника" />
-                <small>Геоданные источника сохраняются. Выбранный ресурс добавит недостающие файлы, затем применятся глобальные геоданные.</small>
+                <span>Источник геоданных</span>
+                <AppSelect v-model="form.geodata_source" :options="geodataSourceOptions" />
+                <small>Глобальные геоданные добавляют недостающие файлы. При выборе админки геоданные провайдера не используются.</small>
+            </label>
+
+            <label class="field">
+                <span>{{ form.geodata_source === 'admin' ? 'Геоданные из админки' : 'Резервные геоданные' }}</span>
+                <AppSelect v-model="form.geodata_id" :options="geodataResourceOptions" />
+                <small v-if="form.errors.geodata_id" class="field-error">{{ form.errors.geodata_id }}</small>
             </label>
 
             <label class="field">
@@ -218,6 +234,7 @@ const loadPreview = async () => {
                 <li v-for="item in preview.full" :key="item.config_key">
                     <strong>{{ item.name }}</strong>
                     <div>{{ item.protocol || 'неизвестный протокол' }}</div>
+                    <GeodataDetails :geodata="item.json?.geodata" />
                 </li>
             </ul>
         </div>
@@ -229,6 +246,7 @@ const loadPreview = async () => {
                 <li v-for="item in preview.filtered" :key="item.config_key">
                     <strong>{{ item.name }}</strong>
                     <div>{{ item.protocol || 'неизвестный протокол' }}</div>
+                    <GeodataDetails :geodata="item.json?.geodata" />
                 </li>
             </ul>
         </div>
@@ -240,6 +258,7 @@ const loadPreview = async () => {
             <li v-for="item in subscription.configs" :key="item.id">
                 <strong>{{ item.name }}</strong>
                 <div>{{ item.protocol || 'неизвестный протокол' }}</div>
+                <GeodataDetails :geodata="item.json?.geodata" />
             </li>
         </ul>
     </section>

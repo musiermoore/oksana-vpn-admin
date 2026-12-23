@@ -136,6 +136,9 @@ class IncyExternalSubscriptionSyncServiceTest extends TestCase
     {
         $profile = [
             'remarks' => 'JSON Germany',
+            'geodata' => [
+                'assets' => [['url' => 'https://assets.example.com/geosite.dat', 'file' => 'geosite.dat']],
+            ],
             'routing' => [
                 'balancers' => [[
                     'tag' => 'primary',

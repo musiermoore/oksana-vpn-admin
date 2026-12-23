@@ -170,6 +170,72 @@ final class SubscriptionTypePreviewTest extends TestCase
         $this->assertDatabaseMissing('xray_custom_config_user', ['xray_custom_config_id' => $config->id]);
     }
 
+    public function test_anonymous_free_json_only_serves_explicitly_published_and_assigned_xray_profiles(): void
+    {
+        $health = $this->createUser();
+        $health->forceFill(['is_health_check_user' => true])->save();
+        $shared = $this->createSource('Public shared node', true);
+        $paid = $this->createSource('Private paid node', false);
+        $publish = $this->createCustomConfig($shared, true);
+        $publish->update(['is_free' => true]);
+        $private = $this->createCustomConfig($shared, false);
+        $private->update(['is_free' => true]);
+        $mixed = $publish->replicate();
+        $mixed->slug = 'mixed-paid-profile';
+        $mixed->external_subscription_ids = [$shared->id, $paid->id];
+        $mixed->save();
+        $local = $publish->replicate();
+        $local->slug = 'local-profile';
+        $local->xray_inbound_ids = [12];
+        $local->save();
+        $customItem = fn (XrayCustomConfig $config, bool $enabled = true): array => [
+            'source_type' => 'xray_custom_config', 'source_id' => $config->id,
+            'sort_order' => 0, 'is_enabled' => $enabled, 'is_free' => true,
+        ];
+        $payload = $this->typePayload([$customItem($publish), $customItem($private, false)]);
+        $payload['kind'] = SubscriptionType::KIND_CONNECT_FREE;
+
+        $this->actingAs($this->createUser(isAdmin: true))
+            ->postJson(route('subscription-types.preview-draft'), $payload)
+            ->assertOk()->assertJsonCount(1, 'profiles')->assertJsonPath('profiles.0.name', 'Public shared node');
+        $this->post(route('subscription-types.store'), $payload)->assertRedirect()->assertSessionHasNoErrors();
+
+        $type = SubscriptionType::query()->where('slug', $payload['slug'])->firstOrFail();
+        $this->assertDatabaseHas('xray_custom_config_user', ['xray_custom_config_id' => $publish->id, 'user_id' => $health->id]);
+        $this->assertDatabaseMissing('xray_custom_config_user', ['xray_custom_config_id' => $private->id]);
+
+        $link = route('subscription-types.show', $payload['slug']);
+        $this->app['auth']->forgetGuards();
+        $this->getJson($link)->assertOk()->assertJsonCount(1)->assertJsonPath('0.remarks', 'Public shared node')
+            ->assertDontSee($health->uuid)->assertDontSee('Private paid node')->assertHeaderMissing('subscription-userinfo');
+
+        $this->actingAs($this->createUser(isAdmin: true));
+        foreach ([$private, $mixed, $local] as $blocked) {
+            $this->putJson(route('subscription-types.update', $type), [...$payload, 'items' => [$customItem($blocked)]])
+                ->assertUnprocessable()->assertJsonValidationErrors('items.0.source_id');
+        }
+
+        $this->putJson(route('subscription-types.update', $type), [...$payload, 'format' => SubscriptionType::FORMAT_URI])
+            ->assertUnprocessable()->assertJsonValidationErrors('items.0.source_type');
+
+        $this->putJson(route('subscription-types.update', $type), [...$payload, 'items' => [
+            [...$customItem($publish), 'is_free' => false],
+        ]])->assertUnprocessable()->assertJsonValidationErrors('items.0.is_free');
+
+        // A stale association cannot publish a private row even if it is enabled directly.
+        $private->userAssignments()->create(['user_id' => $health->id]);
+        $type->items()->where('source_id', $private->id)->update(['is_enabled' => true]);
+        $this->getJson($link)->assertOk()->assertJsonCount(1);
+
+        $publish->userAssignments()->where('user_id', $health->id)->delete();
+        $this->getJson($link)->assertOk()->assertExactJson([]);
+
+        $health->forceFill(['is_health_check_user' => null])->save();
+        $this->putJson(route('subscription-types.update', $type), $payload)
+            ->assertUnprocessable()->assertJsonValidationErrors('items');
+        $this->getJson($link)->assertOk()->assertExactJson([]);
+    }
+
     private function createUser(bool $isAdmin = false): User
     {
         return User::query()->create([

@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace App\Http\Requests\Subscription\Concerns;
 
+use App\Models\SubscriptionType;
 use App\Models\SubscriptionTypeItem;
+use App\Models\User;
+use App\Services\Subscriptions\StaticFreeXrayProfiles;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Validator;
 
@@ -18,9 +21,22 @@ trait ValidatesStaticSubscriptionSources
 
         $externalIds = [];
         $freeOverrides = [];
+        $customIds = [];
 
         foreach ($items as $index => $item) {
             if (! is_array($item) || ! isset($item['source_type'], $item['source_id']) || ! (bool) ($item['is_enabled'] ?? true)) {
+                continue;
+            }
+
+            if ($item['source_type'] === SubscriptionTypeItem::SOURCE_XRAY_CUSTOM_CONFIG
+                && $this->input('kind') === SubscriptionType::KIND_CONNECT_FREE
+                && $this->input('format') === SubscriptionType::FORMAT_JSON) {
+                if ((bool) ($item['is_free'] ?? false)) {
+                    $customIds[$index] = (int) $item['source_id'];
+                } else {
+                    $validator->errors()->add("items.{$index}.is_free", 'Отметьте источник Free для публичной выдачи.');
+                }
+
                 continue;
             }
 
@@ -33,8 +49,13 @@ trait ValidatesStaticSubscriptionSources
             $freeOverrides[$index] = (bool) ($item['is_free'] ?? false);
         }
 
+        $this->validateStaticXraySources($validator, $customIds);
+
+        if ($externalIds === [] && $customIds === []) {
+            $validator->errors()->add('items', 'Добавьте хотя бы один бесплатный источник, допустимый для статической выдачи.');
+        }
+
         if ($externalIds === []) {
-            $validator->errors()->add('items', 'Добавьте хотя бы одну бесплатную внешнюю подписку для статической ссылки.');
 
             return;
         }
@@ -49,6 +70,27 @@ trait ValidatesStaticSubscriptionSources
             }
 
             $validator->errors()->add("items.{$index}.source_id", 'Статическая ссылка может содержать только бесплатные внешние подписки.');
+        }
+    }
+
+    /** @param array<int, int> $customIds */
+    private function validateStaticXraySources(Validator $validator, array $customIds): void
+    {
+        if ($customIds === []) {
+            return;
+        }
+
+        if (! User::query()->where('is_health_check_user', true)->exists()) {
+            $validator->errors()->add('items', 'Для Xray в статическом Free нужен системный пользователь проверки доступности.');
+
+            return;
+        }
+
+        $available = app(StaticFreeXrayProfiles::class)->eligibleConfigs(array_values($customIds));
+        foreach ($customIds as $index => $id) {
+            if (! $available->has($id)) {
+                $validator->errors()->add("items.{$index}.source_id", 'Для статического Free выберите активный публичный бесплатный Xray‑профиль только с готовыми бесплатными внешними узлами.');
+            }
         }
     }
 }

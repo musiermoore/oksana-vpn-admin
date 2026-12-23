@@ -12,6 +12,7 @@ use App\Models\SubscriptionType;
 use App\Models\VlessExternalSubscription;
 use App\Models\XrayCustomConfig;
 use App\Services\Crud\SubscriptionTypeCrudService;
+use App\Services\Subscriptions\StaticFreeXrayProfiles;
 use App\Services\Subscriptions\SubscriptionTypePreviewService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -42,18 +43,18 @@ final class SubscriptionTypeController extends Controller
         ]);
     }
 
-    public function create(): InertiaResponse
+    public function create(StaticFreeXrayProfiles $staticFreeXray): InertiaResponse
     {
         return $this->inertia('SubscriptionTypes/Create', [
-            'catalog' => $this->sourceCatalog(),
+            'catalog' => $this->sourceCatalog($staticFreeXray),
         ]);
     }
 
-    public function edit(SubscriptionType $subscriptionType): InertiaResponse
+    public function edit(SubscriptionType $subscriptionType, StaticFreeXrayProfiles $staticFreeXray): InertiaResponse
     {
         return $this->inertia('SubscriptionTypes/Edit', [
             'type' => $this->typeData($subscriptionType->load('items')),
-            'catalog' => $this->sourceCatalog(),
+            'catalog' => $this->sourceCatalog($staticFreeXray),
         ]);
     }
 
@@ -135,7 +136,7 @@ final class SubscriptionTypeController extends Controller
     }
 
     /** @return array<int, array<string, mixed>> */
-    private function sourceCatalog(): array
+    private function sourceCatalog(StaticFreeXrayProfiles $staticFreeXray): array
     {
         $servers = Server::query()
             ->ordered()
@@ -153,6 +154,7 @@ final class SubscriptionTypeController extends Controller
         $customConfigs = XrayCustomConfig::query()
             ->ordered()
             ->get(['id', 'name', 'is_active', 'is_public', 'is_free']);
+        $staticCustomConfigs = $staticFreeXray->eligibleConfigs($customConfigs->modelKeys());
 
         return [
             ...$servers->map(fn (Server $server): array => [
@@ -195,6 +197,7 @@ final class SubscriptionTypeController extends Controller
                 'active' => (bool) $config->is_active,
                 'is_free' => (bool) $config->is_free,
                 'is_public' => (bool) $config->is_public,
+                'can_publish_static' => $staticCustomConfigs->has($config->id),
                 'edit_url' => route('xray-custom-configs.edit', $config),
             ])->all(),
         ];

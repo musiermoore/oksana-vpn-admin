@@ -79,7 +79,8 @@ const sourceAccessBadge = (source) => {
     }
 
     return {
-        label: source.source_type === 'xray_custom_config'
+        label: source.can_publish_static ? 'Бесплатная · можно включить в статическую Free JSON'
+            : source.source_type === 'xray_custom_config'
             ? 'Бесплатная · доступна без доступа (с токеном)'
             : 'Бесплатная · доступна без доступа',
         isFree: true,
@@ -96,9 +97,13 @@ const selectedItems = computed(() => localType.value.items
 function sourceFormatConflict(source) {
     return source.source_type === 'xray_custom_config' && localType.value.format !== 'json';
 }
+const isStaticFreeJson = computed(() => !localType.value.requires_user_token
+    && localType.value.kind === 'connect_free' && localType.value.format === 'json');
 function staticSourceConflict(source, isFree = false) {
-    return !localType.value.requires_user_token
-        && (source.source_type !== 'external_subscription' || (!isFree && source.is_free !== true));
+    if (localType.value.requires_user_token) return false;
+    if (source.source_type === 'external_subscription') return !isFree && source.is_free !== true;
+    return !(source.source_type === 'xray_custom_config'
+        && isStaticFreeJson.value && source.can_publish_static === true && isFree);
 }
 const sourceGroups = computed(() => props.catalog.reduce((groups, source) => {
     (groups[source.group] ??= []).push(source);
@@ -431,8 +436,9 @@ watch(previewRequest, (request, previousRequest, onCleanup) => {
                 placeholder="Выберите один или несколько источников"
             />
         </label>
-        <p v-if="!localType.requires_user_token" class="hint">Для статической ссылки включите бесплатную внешнюю подписку. Остальные источники можно добавить выключенными.</p>
-        <p v-if="hasStaticSourceConflict" class="form-error">Для статической ссылки включите хотя бы одну бесплатную внешнюю подписку и выключите остальные источники.</p>
+        <p v-if="isStaticFreeJson" class="hint">Без токена доступны бесплатные внешние подписки и активные публичные бесплатные Xray-профили с готовыми бесплатными внешними узлами. Для Xray отметьте Free и включите строку. Личные узлы служебного пользователя не выдаются.</p>
+        <p v-else-if="!localType.requires_user_token" class="hint">Для статической ссылки включите бесплатную внешнюю подписку. Чтобы включить публичный Xray без токена, выберите тип Free и формат Xray JSON.</p>
+        <p v-if="hasStaticSourceConflict" class="form-error">Включите хотя бы один допустимый бесплатный источник и выключите несовместимые источники.</p>
         <p v-for="(message, field) in errors" v-show="field === 'items' || field.startsWith('items.')" :key="field" class="form-error">{{ message }}</p>
 
         <div class="subscription-source-list">
@@ -470,6 +476,7 @@ watch(previewRequest, (request, previousRequest, onCleanup) => {
                     </span>
                     <small>{{ item.source?.group ?? item.source_type }}<template v-if="item.source?.detail"> · {{ item.source.detail }}</template></small>
                 </span>
+                <span v-if="isStaticFreeJson && item.source_type === 'xray_custom_config' && !item.source?.can_publish_static" class="source-state">Для публичной выдачи нужен активный публичный бесплатный профиль только с готовыми бесплатными внешними узлами.</span>
                 <span v-if="item.is_enabled === false" class="source-state">Выключен в этой подписке</span>
                 <span v-else-if="item.source && !item.source.active" class="source-state">Источник выключен глобально</span>
                 <span v-else-if="item.source?.source_type === 'external_subscription' && item.source.ready === false" class="source-state">Источник не готов: доступен только администратору</span>

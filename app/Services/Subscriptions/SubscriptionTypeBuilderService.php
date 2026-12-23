@@ -19,6 +19,7 @@ final class SubscriptionTypeBuilderService
         private readonly NormalizedNodeService $nodes,
         private readonly VlessExternalSubscriptionAccessService $externalSubscriptions,
         private readonly UserSubscriptionService $subscriptions,
+        private readonly StaticFreeXrayProfiles $staticFreeXray,
     ) {}
 
     public function build(User $user, SubscriptionType $type, ?string $client = null): SubscriptionBuildResult
@@ -109,6 +110,11 @@ final class SubscriptionTypeBuilderService
         ?string $client = null,
         bool $includeConfigGroup = false,
     ): SubscriptionBuildResult {
+        if ($user === null && ! $type->requires_user_token && $type->kind === SubscriptionType::KIND_CONNECT_FREE
+            && $type->format === SubscriptionType::FORMAT_JSON && $format === SubscriptionType::FORMAT_JSON) {
+            return $this->staticFreeXray->build($type, $nodes, $client);
+        }
+
         $customItems = $user === null
             ? collect()
             : $type->items->where('is_enabled', true)->where('source_type', SubscriptionTypeItem::SOURCE_XRAY_CUSTOM_CONFIG);

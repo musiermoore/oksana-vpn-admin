@@ -20,6 +20,7 @@ use App\Http\Resources\XraySiteRoutingResource;
 use App\Models\XrayRouting;
 use App\Models\XrayRoutingDnsSettings;
 use App\Models\XrayRoutingGeodata;
+use App\Repositories\SubscriptionTypeRepository;
 use App\Repositories\XrayCustomConfigRoutingRepository;
 use App\Services\ConfigGroupAssignmentService;
 use App\Services\SubscriptionMetadataService;
@@ -36,6 +37,7 @@ class XrayCustomConfigController extends Controller
     public function __construct(
         private readonly ConfigGroupAssignmentService $configGroupAssignment,
         private readonly XrayCustomConfigRoutingRepository $routingRepository,
+        private readonly SubscriptionTypeRepository $subscriptionTypes,
     ) {}
 
     public function index()
@@ -421,7 +423,11 @@ class XrayCustomConfigController extends Controller
     /** @param array<int, int> $userIds */
     private function syncUserAssignments(XrayCustomConfig $config, array $userIds): void
     {
-        $userIds = array_values(array_unique(array_map('intval', $userIds)));
+        // The editor can hold a stale manual-assignment list while an active Free type owns a source binding.
+        $userIds = array_values(array_unique([
+            ...array_map('intval', $userIds),
+            ...$this->subscriptionTypes->requiredPublicSourceUserIds($config),
+        ]));
 
         $assignments = $config->userAssignments();
         if ($userIds === []) {

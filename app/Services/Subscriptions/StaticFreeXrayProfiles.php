@@ -74,8 +74,10 @@ final class StaticFreeXrayProfiles
             return $this->builder->buildForSubscriptionType($nodes, $type->kind);
         }
 
-        // Draft preview is authenticated and may simulate the assignment made by a successful save.
-        $entries = $this->checkConfigs($items->keys()->all(), $type->exists ? (int) $assignmentId : null, $source)
+        // The saved type and enabled item explicitly assign a dedicated Free account; a missing
+        // manual pivot must not remove that profile. Legacy health-check delivery still requires its pivot.
+        $requiredPivot = $type->exists && $source === null ? (int) $assignmentId : null;
+        $entries = $this->checkConfigs($items->keys()->all(), $requiredPivot, $source)
             ->whereNull('reason');
         $externalNodes = collect($this->externalSubscriptions->getNamedNodesForSubscriptionIds(
             null,

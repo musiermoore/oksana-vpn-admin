@@ -311,6 +311,38 @@ final class SubscriptionTypePreviewTest extends TestCase
         $this->assertSame(2, $strategies['configured-proxy']->settings->expected);
         $this->assertSame(['free-proxy-'], array_column($profile->routing->balancers, 'selector', 'tag')['free-proxy']);
 
+        // A missing pivot still leaves the dedicated runtime binding explicitly set by the Free type.
+        $profileRecord = XrayCustomConfig::query()->whereKey($payload['items'][0]['source_id'])->firstOrFail();
+        $profileRecord->userAssignments()->where('user_id', $service->id)->delete();
+        $this->getJson($link)->assertOk()->assertJsonCount(1)->assertSee('selected-proxy.example.test');
+        $this->assertDatabaseMissing('xray_custom_config_user', ['xray_custom_config_id' => $profileRecord->id, 'user_id' => $service->id]);
+
+        $this->actingAs($this->createUser(isAdmin: true));
+        $profileRecord->userAssignments()->create(['user_id' => $ordinary->id]);
+        $edit = [
+            'name' => $profileRecord->name, 'slug' => $profileRecord->slug, 'is_active' => true,
+            'is_free' => true, 'is_public' => true, 'sort_order' => 0, 'user_ids' => [],
+            'xray_inbound_ids' => [], 'external_subscription_config_ids' => [], 'external_subscription_ids' => [],
+            'site_routing_ids' => [], 'proxy_ids' => [$proxy->id], 'base_settings_json' => '{}',
+            'outbound_groups_json' => json_encode([[
+                'name' => 'Renamed group', 'tag' => 'social-vpn', 'proxy_ids' => [$proxy->id],
+                'is_active' => true, 'strategy' => 'leastPing',
+            ]], JSON_THROW_ON_ERROR),
+        ];
+        $editRoute = route('xray-custom-configs.update', $profileRecord);
+        $this->put($editRoute, $edit)->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('xray_custom_config_user', ['xray_custom_config_id' => $profileRecord->id, 'user_id' => $service->id]);
+        $this->assertDatabaseMissing('xray_custom_config_user', ['xray_custom_config_id' => $profileRecord->id, 'user_id' => $ordinary->id]);
+        $this->getJson($link)->assertOk()->assertJsonPath('0.routing.balancers.0.tag', 'social-vpn');
+
+        $type = SubscriptionType::query()->where('slug', $payload['slug'])->firstOrFail();
+        $type->items()->update(['is_enabled' => false]);
+        $this->put($editRoute, [...$edit, 'user_ids' => [$ordinary->id]])->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertDatabaseMissing('xray_custom_config_user', ['xray_custom_config_id' => $profileRecord->id, 'user_id' => $service->id]);
+        $this->assertDatabaseHas('xray_custom_config_user', ['xray_custom_config_id' => $profileRecord->id, 'user_id' => $ordinary->id]);
+        $this->getJson($link)->assertOk()->assertExactJson([]);
+
+        $type->items()->update(['is_enabled' => true]);
         $service->forceFill(['uuid' => fake()->uuid()])->save();
         $this->getJson($link)->assertOk()->assertExactJson([]);
     }

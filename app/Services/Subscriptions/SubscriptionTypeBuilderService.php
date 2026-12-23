@@ -77,7 +77,7 @@ final class SubscriptionTypeBuilderService
     /** @return array<int, NormalizedNode> */
     private function collectNodes(?User $user, SubscriptionType $type): array
     {
-        $items = $type->items;
+        $items = $type->items->where('is_enabled', true)->values();
         $externalItems = $items->where('source_type', SubscriptionTypeItem::SOURCE_EXTERNAL_SUBSCRIPTION);
         $externalNodes = collect($this->externalSubscriptions->getNamedNodesForSubscriptionIds(
             $user,
@@ -111,7 +111,7 @@ final class SubscriptionTypeBuilderService
     ): SubscriptionBuildResult {
         $customItems = $user === null
             ? collect()
-            : $type->items->where('source_type', SubscriptionTypeItem::SOURCE_XRAY_CUSTOM_CONFIG);
+            : $type->items->where('is_enabled', true)->where('source_type', SubscriptionTypeItem::SOURCE_XRAY_CUSTOM_CONFIG);
         $customConfigSortOrderById = $customItems->mapWithKeys(fn (SubscriptionTypeItem $item): array => [
             $item->source_id => $item->sort_order,
         ])->all();

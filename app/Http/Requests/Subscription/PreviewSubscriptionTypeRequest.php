@@ -30,10 +30,11 @@ final class PreviewSubscriptionTypeRequest extends DataFormRequest
             'requires_user_token' => ['required', 'boolean'],
             'show_expired_placeholder' => ['required', 'boolean'],
             'items' => ['present', 'array', 'max:500'],
-            'items.*' => ['required', 'array:source_type,source_id,sort_order,is_free'],
+            'items.*' => ['required', 'array:source_type,source_id,sort_order,is_free,is_enabled'],
             'items.*.source_type' => ['required', 'string', Rule::in(SubscriptionTypeItem::SOURCES)],
             'items.*.source_id' => ['required', 'integer', 'min:1'],
             'items.*.is_free' => ['sometimes', 'boolean'],
+            'items.*.is_enabled' => ['sometimes', 'boolean'],
             'items.*.sort_order' => ['required', 'integer', 'min:0', 'max:1000000'],
             'audience' => [Rule::requiredIf(fn (): bool => $this->boolean('requires_user_token')), 'nullable', Rule::in(['active', 'admin', 'inactive', 'user'])],
             'user_id' => [
@@ -70,6 +71,7 @@ final class PreviewSubscriptionTypeRequest extends DataFormRequest
                 if (
                     is_array($item)
                     && ($item['source_type'] ?? null) === SubscriptionTypeItem::SOURCE_XRAY_CUSTOM_CONFIG
+                    && (bool) ($item['is_enabled'] ?? true)
                     && $this->input('format') !== SubscriptionType::FORMAT_JSON
                 ) {
                     $validator->errors()->add("items.{$index}.source_type", 'Пользовательские профили Xray доступны только для JSON-формата.');

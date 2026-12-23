@@ -34,6 +34,7 @@ final class SubscriptionTypePreviewService
             'source_id' => (int) $item['source_id'],
             'sort_order' => (int) $item['sort_order'],
             'is_free' => (bool) ($item['is_free'] ?? false),
+            'is_enabled' => (bool) ($item['is_enabled'] ?? true),
         ]));
         $type->setRelation('items', $items);
 

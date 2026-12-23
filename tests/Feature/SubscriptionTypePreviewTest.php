@@ -107,12 +107,67 @@ final class SubscriptionTypePreviewTest extends TestCase
             ->assertJsonPath('profiles.1.subtitle', 'Custom subtitle')
             ->assertJsonCount(2, 'profiles');
 
-        $this->post(route('subscription-types.store'), $payload)->assertRedirect();
+        $health = $this->createUser();
+        $health->forceFill(['is_health_check_user' => true])->save();
+        $existingOwner = $this->createUser();
+        $private->userAssignments()->create(['user_id' => $existingOwner->id]);
+        $this->post(route('subscription-types.store'), $payload)->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('xray_custom_config_user', ['xray_custom_config_id' => $public->id, 'user_id' => $health->id]);
+        $this->assertDatabaseHas('xray_custom_config_user', ['xray_custom_config_id' => $private->id, 'user_id' => $health->id]);
+        $this->assertDatabaseHas('xray_custom_config_user', ['xray_custom_config_id' => $private->id, 'user_id' => $existingOwner->id]);
         $this->getJson(route('subscription-types.show', ['subscriptionType' => $payload['slug'], 'token' => $user->uuid]))
             ->assertOk()
             ->assertJsonCount(2)
             ->assertJsonPath('0.remarks', 'Marked free');
         $this->assertFalse($public->refresh()->is_free);
+    }
+
+    public function test_disabled_sources_stay_in_free_composition_but_never_appear_in_its_output(): void
+    {
+        $external = $this->createSource('Included', true);
+        $disabled = $this->createSource('Disabled', true);
+        $config = $this->createCustomConfig($external, true);
+        $items = [
+            $this->sourceItem($external, 0),
+            [...$this->sourceItem($disabled, 1), 'is_enabled' => false],
+            ['source_type' => 'xray_custom_config', 'source_id' => $config->id, 'sort_order' => 2, 'is_enabled' => false],
+        ];
+        $payload = $this->typePayload($items);
+        $payload['kind'] = SubscriptionType::KIND_CONNECT_FREE;
+        $payload['format'] = SubscriptionType::FORMAT_URI;
+
+        $this->actingAs($this->createUser(isAdmin: true))
+            ->postJson(route('subscription-types.preview-draft'), $payload)
+            ->assertOk()->assertJsonCount(1, 'profiles')->assertJsonPath('profiles.0.name', 'Included');
+        $this->post(route('subscription-types.store'), $payload)->assertRedirect()->assertSessionHasNoErrors();
+        $type = SubscriptionType::query()->where('slug', $payload['slug'])->firstOrFail();
+        $this->assertSame([true, false, false], $type->items->pluck('is_enabled')->all());
+        $this->assertDatabaseMissing('xray_custom_config_user', ['xray_custom_config_id' => $config->id]);
+
+        $output = $this->get(route('subscription-types.show', $payload['slug']))->assertOk()->getContent();
+        $this->assertStringContainsString('#Included', base64_decode($output, true));
+        $this->assertStringNotContainsString('#Disabled', base64_decode($output, true));
+
+        $payload['items'][2]['is_enabled'] = true;
+        $this->putJson(route('subscription-types.update', $type), $payload)
+            ->assertUnprocessable()->assertJsonValidationErrors('items.2.source_type');
+        $this->assertFalse($type->fresh()->items->last()->is_enabled);
+    }
+
+    public function test_enabling_custom_config_requires_existing_health_check_user(): void
+    {
+        $external = $this->createSource('Source', true);
+        $config = $this->createCustomConfig($external, false);
+        $payload = $this->typePayload([
+            ['source_type' => 'xray_custom_config', 'source_id' => $config->id, 'sort_order' => 0, 'is_enabled' => true],
+        ]);
+        $payload['requires_user_token'] = true;
+
+        $this->actingAs($this->createUser(isAdmin: true))
+            ->postJson(route('subscription-types.store'), $payload)
+            ->assertUnprocessable()->assertJsonValidationErrors('items');
+        $this->assertDatabaseMissing('subscription_types', ['slug' => $payload['slug']]);
+        $this->assertDatabaseMissing('xray_custom_config_user', ['xray_custom_config_id' => $config->id]);
     }
 
     private function createUser(bool $isAdmin = false): User

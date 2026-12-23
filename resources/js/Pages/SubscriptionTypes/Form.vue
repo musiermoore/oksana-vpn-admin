@@ -68,8 +68,8 @@ const previewAudienceOptions = [
 
 const pageTitle = computed(() => isEdit.value ? 'Редактирование типа подписки' : 'Новый тип подписки');
 const sourceKey = (item) => item.source_type + ':' + item.source_id;
-const orderedItemData = ({ source_type, source_id, is_free }, sort_order) => ({
-    source_type, source_id, sort_order, is_free: Boolean(is_free),
+const orderedItemData = ({ source_type, source_id, is_free, is_enabled }, sort_order) => ({
+    source_type, source_id, sort_order, is_free: Boolean(is_free), is_enabled: is_enabled !== false,
 });
 const sourceAccessBadge = (source) => {
     if (!['external_subscription', 'xray_custom_config'].includes(source.source_type)) return null;
@@ -93,17 +93,14 @@ const selectedItems = computed(() => localType.value.items
     .slice()
     .sort((left, right) => left.sort_order - right.sort_order)
     .map((item) => ({ ...item, key: sourceKey(item), source: catalogByKey.value.get(sourceKey(item)) })));
-const selectedSourceKeys = computed(() => new Set(localType.value.items.map(sourceKey)));
-const availableSources = computed(() => props.catalog.filter((source) => {
-    const key = source.source_type + ':' + source.source_id;
-    if (selectedSourceKeys.value.has(key)) return true;
-    if (!localType.value.requires_user_token) {
-        return source.source_type === 'external_subscription';
-    }
-
-    return source.source_type !== 'xray_custom_config' || localType.value.format === 'json';
-}));
-const sourceGroups = computed(() => availableSources.value.reduce((groups, source) => {
+function sourceFormatConflict(source) {
+    return source.source_type === 'xray_custom_config' && localType.value.format !== 'json';
+}
+function staticSourceConflict(source, isFree = false) {
+    return !localType.value.requires_user_token
+        && (source.source_type !== 'external_subscription' || (!isFree && source.is_free !== true));
+}
+const sourceGroups = computed(() => props.catalog.reduce((groups, source) => {
     (groups[source.group] ??= []).push(source);
     return groups;
 }, {}));
@@ -119,11 +116,11 @@ const sourceSelection = computed({
     get: () => localType.value.items.map(sourceKey),
     set: syncSourceSelection,
 });
-const hasFormatConflict = computed(() => localType.value.format !== 'json'
-    && selectedItems.value.some((item) => item.source_type === 'xray_custom_config'));
+const enabledItems = computed(() => selectedItems.value.filter((item) => item.is_enabled !== false));
+const hasFormatConflict = computed(() => enabledItems.value.some(sourceFormatConflict));
 const hasStaticSourceConflict = computed(() => !localType.value.requires_user_token
-    && (selectedItems.value.length === 0 || selectedItems.value.some((item) =>
-        item.source_type !== 'external_subscription' || (!item.is_free && item.source?.is_free !== true))));
+    && (enabledItems.value.length === 0 || enabledItems.value.some((item) =>
+        staticSourceConflict(item.source ?? item, item.is_free))));
 const outputUrl = computed(() => localType.value.requires_user_token
     ? '/subscription/' + localType.value.slug + '?token=' + (userUuid.value || '{user_uuid}')
     : '/subscription/' + localType.value.slug);
@@ -157,6 +154,7 @@ function syncSourceSelection(values) {
             source_id: Number(source.source_id),
             sort_order: localType.value.items.length,
             is_free: false,
+            is_enabled: !sourceFormatConflict(source) && !staticSourceConflict(source),
         });
         existing.add(key);
     });
@@ -203,6 +201,11 @@ function normalizeOrder() {
 function setItemFree(key, isFree) {
     const item = localType.value.items.find((source) => sourceKey(source) === key);
     if (item) item.is_free = isFree;
+}
+
+function setItemEnabled(key, isEnabled) {
+    const item = localType.value.items.find((source) => sourceKey(source) === key);
+    if (item) item.is_enabled = isEnabled;
 }
 
 const saveType = () => {
@@ -333,8 +336,8 @@ watch(previewRequest, (request, previousRequest, onCleanup) => {
                 <AppButton :disabled="!canSave" @click="saveType">{{ saving ? 'Сохраняем…' : 'Сохранить' }}</AppButton>
             </div>
         </div>
-        <p v-if="hasFormatConflict" class="form-error">Уберите пользовательские профили Xray из состава или выберите JSON-формат.</p>
-        <p v-if="hasStaticSourceConflict" class="form-error">Для статической ссылки добавьте хотя бы одну бесплатную внешнюю подписку и уберите остальные источники.</p>
+        <p v-if="hasFormatConflict" class="form-error">Выключите пользовательские профили Xray или выберите Xray JSON.</p>
+
     </section>
 
     <section class="page-card stack">
@@ -413,7 +416,7 @@ watch(previewRequest, (request, previousRequest, onCleanup) => {
         </div>
 
         <label class="field">
-            <span>Источники, включённые в подписку</span>
+            <span>Источники в наполнении</span>
             <MultiSelect
                 v-model="sourceSelection"
                 :options="availableSourceGroups"
@@ -428,8 +431,9 @@ watch(previewRequest, (request, previousRequest, onCleanup) => {
                 placeholder="Выберите один или несколько источников"
             />
         </label>
-        <p v-if="!localType.requires_user_token" class="hint">Для статической ссылки выберите бесплатную внешнюю подписку или отметьте источник как Free.</p>
-        <p v-if="hasStaticSourceConflict" class="form-error">Удалите локальные, платные или пользовательские источники, чтобы сделать ссылку статической.</p>
+        <p v-if="!localType.requires_user_token" class="hint">Для статической ссылки включите бесплатную внешнюю подписку. Остальные источники можно добавить выключенными.</p>
+        <p v-if="hasStaticSourceConflict" class="form-error">Для статической ссылки включите хотя бы одну бесплатную внешнюю подписку и выключите остальные источники.</p>
+        <p v-for="(message, field) in errors" v-show="field === 'items' || field.startsWith('items.')" :key="field" class="form-error">{{ message }}</p>
 
         <div class="subscription-source-list">
             <div
@@ -466,9 +470,14 @@ watch(previewRequest, (request, previousRequest, onCleanup) => {
                     </span>
                     <small>{{ item.source?.group ?? item.source_type }}<template v-if="item.source?.detail"> · {{ item.source.detail }}</template></small>
                 </span>
-                <span v-if="item.source && !item.source.active" class="source-state">Источник выключен</span>
+                <span v-if="item.is_enabled === false" class="source-state">Выключен в этой подписке</span>
+                <span v-else-if="item.source && !item.source.active" class="source-state">Источник выключен глобально</span>
                 <span v-else-if="item.source?.source_type === 'external_subscription' && item.source.ready === false" class="source-state">Источник не готов: доступен только администратору</span>
                 <div class="source-actions">
+                    <label class="type-toggle" title="Включить источник в выдачу этой подписки">
+                        <AppCheckbox :model-value="item.is_enabled !== false" @update:model-value="setItemEnabled(item.key, $event)" />
+                        <span>Включён</span>
+                    </label>
                     <label class="type-toggle source-free" title="Бесплатный доступ к источнику в этой подписке">
                         <AppCheckbox :model-value="Boolean(item.is_free)" @update:model-value="setItemFree(item.key, $event)" />
                         <span>Free</span>

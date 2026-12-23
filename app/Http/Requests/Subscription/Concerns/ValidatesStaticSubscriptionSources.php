@@ -20,7 +20,7 @@ trait ValidatesStaticSubscriptionSources
         $freeOverrides = [];
 
         foreach ($items as $index => $item) {
-            if (! is_array($item) || ! isset($item['source_type'], $item['source_id'])) {
+            if (! is_array($item) || ! isset($item['source_type'], $item['source_id']) || ! (bool) ($item['is_enabled'] ?? true)) {
                 continue;
             }
 

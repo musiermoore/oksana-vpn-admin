@@ -29,11 +29,14 @@ final class SubscriptionTypeItem extends Model
         'source_id',
         'sort_order',
         'is_free',
+        'is_enabled',
     ];
+
+    protected $attributes = ['is_enabled' => true];
 
     protected function casts(): array
     {
-        return ['sort_order' => 'integer', 'source_id' => 'integer', 'is_free' => 'boolean'];
+        return ['sort_order' => 'integer', 'source_id' => 'integer', 'is_free' => 'boolean', 'is_enabled' => 'boolean'];
     }
 
     public function subscriptionType(): BelongsTo

@@ -6,6 +6,8 @@ namespace App\Services\Crud;
 
 use App\DTOs\Subscription\SubscriptionTypeData;
 use App\Models\SubscriptionType;
+use App\Models\SubscriptionTypeItem;
+use Illuminate\Validation\ValidationException;
 use App\Repositories\SubscriptionTypeRepository;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
@@ -25,7 +27,7 @@ final class SubscriptionTypeCrudService
     {
         return DB::transaction(function () use ($data): SubscriptionType {
             $type = $this->types->create($data->toModelAttributes());
-            $this->types->replaceItems($type, $this->normalizeItems($data->items));
+            $this->saveItems($type, $data->items);
 
             return $type->load('items');
         });
@@ -35,7 +37,7 @@ final class SubscriptionTypeCrudService
     {
         return DB::transaction(function () use ($type, $data): SubscriptionType {
             $this->types->update($type, $data->toModelAttributes());
-            $this->types->replaceItems($type, $this->normalizeItems($data->items));
+            $this->saveItems($type, $data->items);
 
             return $type->load('items');
         });
@@ -50,8 +52,24 @@ final class SubscriptionTypeCrudService
         $this->types->delete($type);
     }
 
-    /** @param array<int, array{source_type:string,source_id:int,sort_order:int,is_free?:bool}> $items
-     *  @return array<int, array{source_type:string,source_id:int,sort_order:int,is_free:bool}>
+    /** @param array<int, array{source_type:string,source_id:int,sort_order:int,is_free?:bool,is_enabled?:bool}> $items */
+    private function saveItems(SubscriptionType $type, array $items): void
+    {
+        $items = $this->normalizeItems($items);
+        $customIds = collect($items)->where('is_enabled', true)
+            ->where('source_type', SubscriptionTypeItem::SOURCE_XRAY_CUSTOM_CONFIG)->pluck('source_id')->all();
+
+        if ($customIds !== [] && ! $this->types->assignCustomConfigsToHealthCheckUser($customIds)) {
+            throw ValidationException::withMessages([
+                'items' => 'Для включения пользовательских конфигураций настройте системного пользователя проверки доступности.',
+            ]);
+        }
+
+        $this->types->replaceItems($type, $items);
+    }
+
+    /** @param array<int, array{source_type:string,source_id:int,sort_order:int,is_free?:bool,is_enabled?:bool}> $items
+     *  @return array<int, array{source_type:string,source_id:int,sort_order:int,is_free:bool,is_enabled:bool}>
      */
     private function normalizeItems(array $items): array
     {
@@ -74,6 +92,7 @@ final class SubscriptionTypeCrudService
                     'source_id' => $sourceId,
                     'sort_order' => (int) ($item['sort_order'] ?? $index),
                     'is_free' => (bool) ($item['is_free'] ?? false),
+                    'is_enabled' => (bool) ($item['is_enabled'] ?? true),
                 ];
             })
             ->values()

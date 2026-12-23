@@ -129,6 +129,7 @@ final class SubscriptionTypeController extends Controller
                 'source_id' => (int) $item->source_id,
                 'sort_order' => (int) $item->sort_order,
                 'is_free' => (bool) $item->is_free,
+                'is_enabled' => (bool) $item->is_enabled,
             ])->values()->all(),
         ];
     }
@@ -137,9 +138,8 @@ final class SubscriptionTypeController extends Controller
     private function sourceCatalog(): array
     {
         $servers = Server::query()
-            ->whereHas('xrayInbounds')
             ->ordered()
-            ->get(['id', 'name', 'code']);
+            ->get(['id', 'name', 'code', 'is_active']);
         $proxies = Proxy::query()
             ->whereNotNull('server_id')
             ->with('server:id,name')

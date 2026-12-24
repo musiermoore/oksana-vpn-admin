@@ -59,7 +59,7 @@ final class SubscriptionTypeCrudService
         $customIds = collect($items)->where('is_enabled', true)
             ->where('source_type', SubscriptionTypeItem::SOURCE_XRAY_CUSTOM_CONFIG)->pluck('source_id')->all();
 
-        if ($customIds !== [] && ! $this->types->assignCustomConfigsToSourceUser($customIds, $type->free_source_user_id)) {
+        if ($type->format === SubscriptionType::FORMAT_JSON && $customIds !== [] && ! $this->types->assignCustomConfigsToSourceUser($customIds, $type->free_source_user_id)) {
             throw ValidationException::withMessages([
                 'items' => 'Для включения пользовательских конфигураций нужен действующий служебный аккаунт.',
             ]);

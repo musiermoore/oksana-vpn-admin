@@ -165,7 +165,7 @@ final class SubscriptionTypeController extends Controller
             ->get(['id', 'name', 'is_active', 'is_ready', 'is_free']);
         $customConfigs = XrayCustomConfig::query()
             ->ordered()
-            ->get(['id', 'name', 'is_active', 'is_public', 'is_free']);
+            ->get(['id', 'name', 'is_active', 'is_public', 'is_free', 'configuration_type', 'output_format']);
         $staticCustomConfigs = $staticFreeXray->checkConfigs($customConfigs->modelKeys());
 
         return [
@@ -204,8 +204,10 @@ final class SubscriptionTypeController extends Controller
                 'source_type' => 'xray_custom_config',
                 'source_id' => (int) $config->id,
                 'name' => (string) $config->name,
-                'detail' => $config->is_public ? 'Общая' : 'Назначается пользователям',
-                'group' => 'Пользовательские конфигурации',
+                'detail' => strtoupper($config->output_format).' · '.($config->is_public ? 'Общая' : 'Назначается пользователям'),
+                'group' => 'Конфигурации',
+                'output_format' => $config->output_format,
+                'configuration_type' => $config->configuration_type,
                 'active' => (bool) $config->is_active,
                 'is_free' => (bool) $config->is_free,
                 'is_public' => (bool) $config->is_public,

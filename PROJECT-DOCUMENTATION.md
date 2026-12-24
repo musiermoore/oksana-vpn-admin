@@ -96,6 +96,12 @@ Admins create and edit promo campaigns at `/promo-codes`. Each code can provide 
 
 `promo_code_redemptions` records the terms offered at checkout, the customer, the associated transactions, and the completion or cancellation date. Archived campaigns retain their history.
 
+### Network Configuration Catalog
+
+The Network menu separates infrastructure (Servers), source-based publication profiles (Configurations) and distribution (Subscriptions). The unified catalog includes existing synchronized inbounds, proxy and external sources, and Xray custom profiles. The five-step editor has a source type, JSON/URI format, routing/DNS/geodata, groups, and draft preview. It references synchronized inbound IDs without creating inbounds in the panel. Local source visibility flags and source ordering have separate editors. Existing links, assignments, source IDs, and legacy output are retained; newly created profiles are explicitly selected for subscription delivery.
+
+The additive configuration migration extends `xray_custom_configs` with `configuration_type`, `output_format`, `preserve_source_json` and `include_in_legacy`. Existing rows keep the previous custom JSON behavior. See [subscription-flow.md](docs/subscription-flow.md) for output eligibility and Free account rules.
+
 ### Xray Inbounds
 
 Xray/3x-ui inbound identifiers are normalized through the `xray_inbounds` table.

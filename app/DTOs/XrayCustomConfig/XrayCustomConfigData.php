@@ -40,5 +40,9 @@ class XrayCustomConfigData extends Data
         public int $sort_order,
         public ?int $group_id = null,
         public ?string $subtitle = null,
+        public string $configuration_type = 'custom',
+        public string $output_format = 'json',
+        public bool $preserve_source_json = false,
+        public bool $include_in_legacy = true,
     ) {}
 }

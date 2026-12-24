@@ -1,6 +1,6 @@
 <script setup>
-import { Head, Link, useForm } from '@inertiajs/vue3';
-import { computed, ref } from 'vue';
+import { Head, useForm } from '@inertiajs/vue3';
+import { ref } from 'vue';
 import AppLayout from '../../Layouts/AppLayout.vue';
 
 defineOptions({ layout: AppLayout });
@@ -34,17 +34,9 @@ const form = useForm({
     is_ready: props.server?.is_ready ?? false,
     hide_configs_for_non_admins: props.server?.hide_configs_for_non_admins ?? false,
     prices: props.server?.prices ?? [],
-    inbounds: props.server?.inbounds ?? [],
-    connect_items: props.server?.connect_items ?? [],
 });
 const isPanelPasswordVisible = ref(false);
 
-const sortItems = ref([...(props.server?.connect_items ?? [])]);
-const sortForm = useForm({
-    items: [],
-});
-const dragKey = ref(null);
-const hasSortableItems = computed(() => sortItems.value.length > 0 && !!props.sort_connect_items_url);
 const serverTypeOptions = [
     { label: 'WireGuard (старый вариант)', value: 'wireguard-old' },
     { label: 'WireGuard (API агента)', value: 'wireguard' },
@@ -54,45 +46,6 @@ const panelApiVersionOptions = [
     { label: 'v2.9.*', value: 'v2.9.*' },
     { label: 'v3.2.8', value: 'v3.2.8' },
 ];
-
-const moveSortItem = (targetKey) => {
-    const fromIndex = sortItems.value.findIndex((item) => item.key === dragKey.value);
-    const toIndex = sortItems.value.findIndex((item) => item.key === targetKey);
-
-    if (fromIndex < 0 || toIndex < 0 || fromIndex === toIndex) {
-        return;
-    }
-
-    const next = [...sortItems.value];
-    const [movedItem] = next.splice(fromIndex, 1);
-    next.splice(toIndex, 0, movedItem);
-    sortItems.value = next;
-    form.connect_items = next.map((item) => ({
-        type: item.type,
-        id: item.entity_id,
-    }));
-};
-
-const saveConnectItemsOrder = () => {
-    if (!props.sort_connect_items_url) {
-        return;
-    }
-
-    sortForm.transform(() => ({
-        items: sortItems.value.map((item, index) => ({
-            type: item.type,
-            id: item.entity_id,
-            sort_order: index,
-        })),
-    })).post(props.sort_connect_items_url, {
-        preserveScroll: true,
-    });
-};
-
-form.connect_items = sortItems.value.map((item) => ({
-    type: item.type,
-    id: item.entity_id,
-}));
 
 const submit = () => props.method === 'patch' ? form.patch(props.submit_url) : form.post(props.submit_url);
 
@@ -183,79 +136,13 @@ const removePriceRow = (index) => {
                 </div>
             </div>
 
-            <div v-if="hasSortableItems" class="field" style="grid-column: 1 / -1;">
-                <div class="page-header">
-                    <div>
-                        <span>Порядок элементов в подписке</span>
-                        <p class="hint">Перетаскивайте входящие узлы и прокси, чтобы изменить порядок на этом сервере.</p>
-                    </div>
-                    <div class="actions">
-                        <AppButton variant="secondary" type="button" :disabled="sortForm.processing" @click="saveConnectItemsOrder">
-                            Сохранить порядок подписки
-                        </AppButton>
-                    </div>
+            <div v-if="server?.id" class="field" style="grid-column: 1 / -1;">
+                <span>Конфигурации сервера</span>
+                <p class="hint">Инбаунды и настройки клиентской выдачи находятся в разделе «Конфигурации».</p>
+                <div class="actions">
+                    <AppButton variant="secondary" :href="'/xray-custom-configs?type=inbound&search=' + encodeURIComponent(server.name)">Инбаунды</AppButton>
+                    <AppButton variant="secondary" :href="'/servers/' + server.id + '/connect-items'">Порядок старой выдачи</AppButton>
                 </div>
-
-                <div class="server-sort-list">
-                    <div
-                        v-for="item in sortItems"
-                        :key="item.key"
-                        class="server-sort-item"
-                        draggable="true"
-                        @dragstart="dragKey = item.key"
-                        @dragover.prevent
-                        @drop="moveSortItem(item.key)"
-                    >
-                        <div class="server-sort-item__handle">::</div>
-                        <div class="server-sort-item__body">
-                            <strong>{{ item.title }}</strong>
-                            <div class="hint">{{ item.subtitle || '—' }}</div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <div class="field" style="grid-column: 1 / -1;">
-                <span>Входящие узлы</span>
-                <p class="hint">
-                    Это общий порядок элементов в подписке на сервере: он включает входящие узлы и прокси.
-                    Поэтому номера входящих узлов могут идти не подряд, если между ними есть прокси.
-                </p>
-
-                <div v-if="form.inbounds.length === 0" class="hint">
-                    Для этого сервера пока нет синхронизированных входящих узлов. Сначала выполните синхронизацию с 3x-ui.
-                </div>
-
-                <table v-else>
-                    <thead>
-                        <tr>
-                            <th>№ узла</th>
-                            <th>Порядок подключения</th>
-                            <th>ID</th>
-                            <th>Название</th>
-                            <th>Протокол</th>
-                            <th>Порт</th>
-                            <th>Активен</th>
-                            <th>Публичный<AppHelpTip text="Публичные узлы доступны всем пользователям. Если выключить, узел будет виден только администраторам." /></th>
-                            <th>Основная подписка</th>
-                            <th>Новая подписка</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <tr v-for="(inbound, index) in form.inbounds" :key="inbound.id">
-                            <td>{{ index + 1 }}</td>
-                            <td>{{ inbound.sort_order }}</td>
-                            <td>{{ inbound.external_id }}</td>
-                            <td>{{ inbound.remark || '—' }}</td>
-                            <td>{{ inbound.protocol || '—' }}</td>
-                            <td>{{ inbound.port || '—' }}</td>
-                            <td><AppCheckbox v-model="inbound.is_active" /></td>
-                            <td><AppCheckbox v-model="inbound.is_public" enabled-label="Все пользователи" disabled-label="Только администраторы" /></td>
-                            <td><AppCheckbox v-model="inbound.is_visible_in_connect" /></td>
-                            <td><AppCheckbox v-model="inbound.is_visible_in_connect_v2" /></td>
-                        </tr>
-                    </tbody>
-                </table>
             </div>
 
             <div class="actions" style="grid-column: 1 / -1;">

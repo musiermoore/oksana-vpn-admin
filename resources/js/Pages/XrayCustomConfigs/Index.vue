@@ -1,5 +1,6 @@
 <script setup>
-import { Head, router } from '@inertiajs/vue3';
+import { computed, ref } from 'vue';
+import { Head, router, usePage } from '@inertiajs/vue3';
 import AppLayout from '../../Layouts/AppLayout.vue';
 
 defineOptions({ layout: AppLayout });
@@ -7,37 +8,86 @@ defineOptions({ layout: AppLayout });
 const props = defineProps({
     create_page_url: String,
     configs: { type: Array, default: () => [] },
+    sources: { type: Array, default: () => [] },
+    tools: { type: Array, default: () => [] },
 });
-
+const typeNames = { inbound: 'Инбаунд', custom: 'Кастомный конфиг', proxy: 'Прокси', external_subscription: 'Внешняя подписка' };
+const typeOptions = [{ value: '', label: 'Все типы' }, ...Object.entries(typeNames).map(([value, label]) => ({ value, label }))];
+const view = ref('all');
+const params = new URLSearchParams(usePage().url.split('?')[1] || '');
+const type = ref(typeNames[params.get('type')] ? params.get('type') : '');
+const search = ref(params.get('search') || '');
+const sourceField = { inbound: 'xray_inbound_ids', proxy: 'proxy_ids', external_subscription: 'external_subscription_ids' };
+const profilesFor = (source) => props.configs.filter((profile) => profile.configuration_type === source.type
+    && (profile[sourceField[source.type]] || []).map(Number).includes(source.id));
+const rows = computed(() => {
+    const profiles = props.configs.map((config) => ({
+        ...config, key: 'profile:' + config.id, type: config.configuration_type || 'custom',
+        kind: 'profile', active: config.is_active,
+        detail: [config.output_format?.toUpperCase() || 'JSON', config.dns_settings?.name, config.geodata?.name, config.group_name].filter(Boolean).join(' · '),
+    }));
+    const sources = props.sources.map((source) => ({ ...source, key: source.type + ':' + source.id, kind: 'source' }));
+    return [...profiles, ...sources].filter((row) => (!type.value || row.type === type.value)
+        && (view.value === 'all' || row.kind === view.value)
+        && [row.name, row.slug, row.detail, typeNames[row.type]].some((value) => String(value || '').toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase())));
+});
 const duplicateConfig = (config) => router.post(config.links.duplicate);
 </script>
 
 <template>
-    <Head title="Конфигурации Xray" />
+    <Head title="Конфигурации" />
     <section class="page-card stack">
         <div class="page-header">
-            <div><h1>Конфигурации Xray</h1><p>Профили с фильтрацией конфигураций по пользователю.</p></div>
+            <div><h1>Конфигурации</h1><p>Инбаунды, кастомные конфиги, прокси и внешние подписки в едином каталоге.</p></div>
             <AppButton :href="props.create_page_url">Создать конфигурацию</AppButton>
         </div>
-        <table>
-            <thead><tr><th>Название</th><th>Короткое имя</th><th>Видимость</th><th>DNS</th><th>Геоданные</th><th>Статус</th><th></th></tr></thead>
-            <tbody>
-                <tr v-for="config in props.configs" :key="config.id">
-                    <td>{{ config.name }}</td>
-                    <td>{{ config.slug }}</td>
-                    <td>{{ config.is_public ? 'Публичная' : `Для пользователей: ${config.user_ids.length}` }}</td>
-                    <td>{{ config.dns_settings?.name || '—' }}</td>
-                    <td>{{ config.geodata?.name || '—' }}</td>
-                    <td>{{ config.is_active ? 'Активна' : 'Отключена' }}</td>
-                    <td>
-                        <div class="actions">
-                            <AppButton variant="secondary" :href="config.links.edit">Редактировать</AppButton>
-                            <AppButton variant="secondary" type="button" @click="duplicateConfig(config)">Дублировать</AppButton>
-                        </div>
-                    </td>
-                </tr>
-            </tbody>
-        </table>
-        <div v-if="!props.configs.length" class="empty-state">Конфигураций пока нет.</div>
+        <div class="catalog-toolbar">
+            <AppInput v-model="search" placeholder="Поиск конфигурации или источника" />
+            <AppSelect v-model="type" placeholder="Все типы" :options="typeOptions" />
+            <AppSelect v-model="view" :options="[{value:'all',label:'Все записи'}, {value:'profile',label:'Готовые профили'}, {value:'source',label:'Источники'}]" />
+        </div>
+        <div class="catalog-table">
+            <table>
+                <thead><tr><th>Название</th><th>Тип</th><th>Настройки</th><th>Статус</th><th></th></tr></thead>
+                <tbody>
+                    <tr v-for="row in rows" :key="row.key">
+                        <td><strong>{{ row.name }}</strong><small class="catalog-kind">{{ row.kind === 'profile' ? 'Профиль выдачи' : 'Исходный узел' }}</small></td>
+                        <td>{{ typeNames[row.type] }}</td>
+                        <td>{{ row.detail || '—' }}<small v-if="row.kind === 'profile'" class="catalog-kind">{{ row.is_public ? 'Публичный' : 'Назначенным пользователям' }}</small></td>
+                        <td>{{ row.active ? 'Активна' : 'Неактивна' }}</td>
+                        <td>
+                            <div class="actions">
+                                <template v-if="row.kind === 'profile'">
+                                    <AppButton variant="secondary" :href="row.links.edit">Редактировать</AppButton>
+                                    <AppButton variant="secondary" type="button" @click="duplicateConfig(row)">Дублировать</AppButton>
+                                </template>
+                                <template v-else>
+                                    <AppButton v-if="profilesFor(row).length === 1" :href="profilesFor(row)[0].links.edit">Настроить профиль</AppButton>
+                                    <AppButton v-else :href="row.create_url">Создать профиль</AppButton>
+                                    <AppButton v-if="row.settings_url" variant="secondary" :href="row.settings_url">Источник</AppButton>
+                                </template>
+                            </div>
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+        <p v-if="!rows.length" class="empty-state">Нет подходящих конфигураций.</p>
+    </section>
+    <section class="page-card stack">
+        <div class="page-header"><div><h2>Источники и инструменты</h2><p>Настройки инфраструктуры, библиотеки общих правил и служебные операции.</p></div></div>
+        <div class="catalog-tools">
+            <AppButton variant="secondary" href="/proxies/create">Добавить прокси</AppButton>
+            <AppButton variant="secondary" href="/vless-external-subscriptions/create">Добавить внешнюю подписку</AppButton>
+            <AppButton v-for="tool in props.tools" :key="tool.url" variant="secondary" :href="tool.url">{{ tool.name }}</AppButton>
+        </div>
     </section>
 </template>
+
+<style scoped>
+.catalog-toolbar { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr); gap: .75rem; }
+.catalog-table { overflow-x: auto; }
+.catalog-kind { display: block; opacity: .75; margin-top: .25rem; }
+.catalog-tools { display: flex; flex-wrap: wrap; gap: .6rem; }
+@media (max-width: 760px) { .catalog-toolbar { grid-template-columns: 1fr; } }
+</style>

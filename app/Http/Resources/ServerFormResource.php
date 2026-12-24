@@ -50,7 +50,7 @@ class ServerFormResource extends ServerResource
     /**
      * @return array<int, array<string, int|string|null>>
      */
-    private function buildConnectItems(): array
+    public function buildConnectItems(): array
     {
         $inboundItems = $this->xrayInbounds->map(fn ($inbound) => [
             'key' => 'inbound:'.$inbound->id,

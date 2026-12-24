@@ -7,6 +7,8 @@ namespace App\Http\Requests\XrayCustomConfig;
 use App\DTOs\XrayCustomConfig\XrayCustomConfigData;
 use App\Enums\XrayBalancerStrategy;
 use App\Http\Requests\DataFormRequest;
+use App\Models\SubscriptionTypeItem;
+use App\Models\XrayCustomConfig;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
@@ -68,6 +70,9 @@ class UpdateXrayCustomConfigRequest extends DataFormRequest
         $configId = $this->route('xrayCustomConfig')?->id;
 
         return [
+            'configuration_type' => ['sometimes', Rule::in(XrayCustomConfig::TYPES)],
+            'output_format' => ['sometimes', Rule::in(XrayCustomConfig::FORMATS)],
+            'preserve_source_json' => ['sometimes', 'boolean'],
             'name' => ['required', 'string', 'max:255'],
             'slug' => ['required', 'string', 'max:255', 'alpha_dash', Rule::unique('xray_custom_configs', 'slug')->ignore($configId)],
             'description' => ['nullable', 'string', 'max:1000'],
@@ -111,6 +116,8 @@ class UpdateXrayCustomConfigRequest extends DataFormRequest
                 return;
             }
 
+            $this->validateConfigurationType($validator, $groups);
+
             foreach ($groups as $index => $group) {
                 if (! is_array($group) || ! in_array(
                     $group['strategy'] ?? null,
@@ -123,11 +130,79 @@ class UpdateXrayCustomConfigRequest extends DataFormRequest
         });
     }
 
+    private function validateConfigurationType(Validator $validator, array $groups): void
+    {
+        if ($validator->errors()->isNotEmpty()) {
+            return;
+        }
+
+        $config = $this->route('xrayCustomConfig');
+        $type = $this->input('configuration_type', $config?->configuration_type ?? 'custom');
+        $format = $this->input('output_format', $config?->output_format ?? 'json');
+        $preserve = $this->boolean('preserve_source_json', (bool) ($config?->preserve_source_json ?? false));
+        if ($config && $config->configuration_type !== $type) {
+            $validator->errors()->add('configuration_type', 'Тип существующего профиля нельзя менять. Создайте новый профиль.');
+        }
+
+        $this->validateSources($validator, $type);
+        $this->validateOutputMode($validator, $type, $format, $preserve, $groups);
+        $this->validateFormatUsage($validator, $config, $format);
+    }
+
+    private function validateSources(Validator $validator, string $type): void
+    {
+        $counts = [
+            'inbound' => count($this->input('xray_inbound_ids', [])),
+            'proxy' => count($this->input('proxy_ids', [])),
+            'external_subscription' => count($this->input('external_subscription_ids', [])),
+        ];
+
+        if ($type !== 'custom' && (($counts[$type] ?? 0) !== 1 || array_sum($counts) !== 1
+            || $this->input('external_subscription_config_ids', []) !== [])) {
+            $validator->errors()->add('configuration_type', 'Выберите ровно один существующий источник указанного типа.');
+        }
+        if ($type === 'inbound' && DB::table('xray_inbounds')->whereIn('id', $this->input('xray_inbound_ids', []))
+            ->whereNotNull('deleted_at')->exists()) {
+            $validator->errors()->add('configuration_type', 'Инбаунд больше недоступен. Выберите синхронизированный инбаунд.');
+        }
+
+    }
+
+    private function validateOutputMode(Validator $validator, string $type, string $format, bool $preserve, array $groups): void
+    {
+        if ($preserve && ($type !== 'external_subscription' || $format !== 'json')) {
+            $validator->errors()->add('preserve_source_json', 'Исходный JSON можно сохранить только у внешней подписки в формате JSON.');
+        }
+        if ($format === 'uri' || $preserve) {
+            $base = json_decode((string) $this->input('base_settings_json'), true);
+            if ($groups !== [] || $this->input('site_routing_ids', []) !== [] || $base !== []
+                || $this->filled('dns_settings_id') || $this->filled('geodata_id')
+                || collect($this->input('geodata_by_client', []))->filter()->isNotEmpty()) {
+                $validator->errors()->add('output_format', 'Для этого режима нельзя задавать собственный роутинг, DNS, геоданные или балансировку.');
+            }
+        }
+
+    }
+
+    private function validateFormatUsage(Validator $validator, ?XrayCustomConfig $config, string $format): void
+    {
+        if ($config && $config->output_format !== $format && SubscriptionTypeItem::query()
+            ->where('source_type', SubscriptionTypeItem::SOURCE_XRAY_CUSTOM_CONFIG)
+            ->where('source_id', $config->id)->where('is_enabled', true)
+            ->whereHas('subscriptionType', fn ($query) => $query->where('format', '!=', $format))->exists()) {
+            $validator->errors()->add('output_format', 'Сначала отключите профиль в подписках с несовместимым форматом.');
+        }
+    }
+
     protected function dtoPayload(): array
     {
         $validated = $this->validated();
 
         return [
+            'include_in_legacy' => $this->route('xrayCustomConfig')?->include_in_legacy ?? ! array_key_exists('configuration_type', $validated),
+            'configuration_type' => $validated['configuration_type'] ?? $this->route('xrayCustomConfig')?->configuration_type ?? 'custom',
+            'output_format' => $validated['output_format'] ?? $this->route('xrayCustomConfig')?->output_format ?? 'json',
+            'preserve_source_json' => $validated['preserve_source_json'] ?? $this->route('xrayCustomConfig')?->preserve_source_json ?? false,
             'name' => $validated['name'],
             'slug' => $validated['slug'],
             'description' => $validated['description'] ?? null,

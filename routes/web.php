@@ -48,6 +48,7 @@ use App\Http\Controllers\WireGuardController;
 use App\Http\Controllers\XrayConfigController;
 use App\Http\Controllers\XrayRoutingController;
 use App\Http\Controllers\XrayCustomConfigController;
+use App\Http\Controllers\InboundSettingsController;
 use App\Http\Controllers\XraySiteRoutingController;
 use App\Http\Controllers\XrayInboundHealthController;
 use App\Http\Controllers\XrayGlobalConfigController;
@@ -130,7 +131,10 @@ Route::middleware('auth')->group(function () {
     Route::resource('current-payments', CurrentPaymentController::class);
     Route::get('servers/connect-order', [ServerController::class, 'connectOrder'])
         ->name('servers.connect-order');
+    Route::get('servers/{server}/connect-items', [ServerController::class, 'connectItems'])->name('servers.connect-items');
     Route::resource('servers', ServerController::class);
+    Route::get('inbound-settings/{inbound}', [InboundSettingsController::class, 'edit'])->name('inbound-settings.edit');
+    Route::put('inbound-settings/{inbound}', [InboundSettingsController::class, 'update'])->name('inbound-settings.update');
     Route::get('servers/{server}/console', [ServerConsoleController::class, 'show'])->name('servers.console.show');
     Route::post('servers/{server}/console-sessions', [ServerConsoleController::class, 'start'])->name('servers.console-sessions.store');
     Route::post('server-console-sessions/{sessionUuid}/commands', [ServerConsoleController::class, 'command'])->name('servers.console-sessions.commands');

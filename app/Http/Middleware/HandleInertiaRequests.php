@@ -86,17 +86,10 @@ class HandleInertiaRequests extends Middleware
                 'icon' => 'server',
                 'items' => [
                     ['label' => 'Сервера', 'href' => route('servers.index'), 'badge' => 'SV', 'icon' => 'server'],
-                    ['label' => 'Конфигурации Xray', 'href' => route('xray-configs.index'), 'badge' => 'XR', 'icon' => 'nodes'],
-                    ['label' => 'Прокси', 'href' => route('proxies.index'), 'badge' => 'PX', 'icon' => 'link'],
-                    ['label' => 'Группы прокси', 'href' => route('proxy-groups.index'), 'badge' => 'PG', 'icon' => 'nodes'],
-                    ['label' => 'Группы конфигураций', 'href' => route('config-groups.index'), 'badge' => 'CG', 'icon' => 'nodes'],
-                    ['label' => 'Сборка подписок', 'href' => route('subscription-types.index'), 'badge' => 'ST', 'icon' => 'link'],
-                    ['label' => 'Внешние подписки', 'href' => route('vless-external-subscriptions.index'), 'badge' => 'VS', 'icon' => 'spark'],
-                    ['label' => 'Геоданные Xray', 'href' => route('xray-geodata.index'), 'badge' => 'GD', 'icon' => 'nodes'],
-                    ['label' => 'Правила маршрутизации Xray', 'href' => route('xray-routings.index'), 'badge' => 'RT', 'icon' => 'nodes'],
-                    ['label' => 'Проверка узлов Xray', 'href' => route('xray-inbound-health.index'), 'badge' => 'HC', 'icon' => 'activity'],
-                    ['label' => 'Общие настройки JSON', 'href' => route('xray-global-config.edit'), 'badge' => 'GS', 'icon' => 'nodes'],
-                    ['label' => 'Пользовательские конфигурации Xray', 'href' => route('xray-custom-configs.index'), 'badge' => 'XC', 'icon' => 'nodes'],
+                    ['label' => 'Конфигурации', 'href' => route('xray-custom-configs.index'), 'badge' => 'XR', 'icon' => 'nodes',
+                        'paths' => ['/inbound-settings', '/xray-configs', '/proxies', '/proxy-groups', '/config-groups',
+                            '/vless-external-subscriptions', '/xray-geodata', '/xray-routings', '/xray-inbound-health', '/xray-global-config']],
+                    ['label' => 'Подписки', 'href' => route('subscription-types.index'), 'badge' => 'ST', 'icon' => 'link'],
                 ],
             ],
             [
@@ -157,7 +150,8 @@ class HandleInertiaRequests extends Middleware
             foreach ($section['items'] as $item) {
                 $itemPath = parse_url($item['href'], PHP_URL_PATH) ?: '/';
 
-                if ($itemPath === $currentPath || ($itemPath !== '/' && str_starts_with($currentPath, $itemPath.'/'))) {
+                if ($itemPath === $currentPath || ($itemPath !== '/' && str_starts_with($currentPath, $itemPath.'/'))
+                    || array_any($item['paths'] ?? [], fn (string $path): bool => $path === $currentPath || str_starts_with($currentPath, $path.'/'))) {
                     $currentSection = [
                         'label' => $section['section'],
                         'icon' => $section['icon'] ?? null,

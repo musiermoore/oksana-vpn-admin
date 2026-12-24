@@ -32,6 +32,8 @@ final class ConnectJsonProfileOrderer
     ): SubscriptionBuildResult {
         $customConfigs = XrayCustomConfig::query()
             ->active()
+            ->where('output_format', 'json')
+            ->when($customConfigIds === null, fn ($query) => $query->where('configuration_type', 'custom')->where('include_in_legacy', true))
             ->when($customConfigIds !== null, fn ($query) => $query->whereIn('id', $customConfigIds))
             ->when(! $includePaidCustomConfigs, fn ($query) => $query->where(fn ($query) => $query
                 ->where('is_free', true)

@@ -36,6 +36,9 @@ const normalizePath = (value) => {
 const isActive = (href) => {
     const currentPath = normalizePath(page.url);
     const targetPath = normalizePath(href);
+    if (page.props.app?.currentItem?.href && normalizePath(page.props.app.currentItem.href) === targetPath) {
+        return true;
+    }
 
     return targetPath === '/'
         ? currentPath === '/'

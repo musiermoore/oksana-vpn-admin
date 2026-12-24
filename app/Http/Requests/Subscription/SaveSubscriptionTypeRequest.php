@@ -72,6 +72,7 @@ final class SaveSubscriptionTypeRequest extends DataFormRequest
                     $validator->errors()->add('show_expired_placeholder', 'Статическая ссылка не использует заглушку для пользователей без доступа.');
                 }
             }
+            $this->validateProfileFormats($validator, is_array($items) ? $items : []);
             $seen = [];
 
             foreach (is_array($items) ? $items : [] as $index => $item) {
@@ -87,13 +88,6 @@ final class SaveSubscriptionTypeRequest extends DataFormRequest
 
                 $seen[$key] = true;
 
-                if (
-                    $item['source_type'] === SubscriptionTypeItem::SOURCE_XRAY_CUSTOM_CONFIG
-                    && (bool) ($item['is_enabled'] ?? true)
-                    && $this->input('format') !== SubscriptionType::FORMAT_JSON
-                ) {
-                    $validator->errors()->add("items.{$index}.source_type", 'Пользовательские профили Xray доступны только для JSON-формата.');
-                }
             }
         });
     }

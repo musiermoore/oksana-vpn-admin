@@ -93,6 +93,11 @@ final class SubscriptionTypeBuilderService
         };
         $availableNodes = $user === null ? collect() : collect($this->nodes->collect($user, $visibilityField));
         $selectedNodes = $this->selectNodes($items, $availableNodes, $externalNodes);
+        if ($user !== null && $type->format === SubscriptionType::FORMAT_URI) {
+            $selectedNodes = $selectedNodes->merge((new UriConfigurationSubscriptions)->collect($user, $items, $this->subscriptions))
+                ->sortBy(fn (NormalizedNode $node): array => [$node->sortGroupOrder, $node->sortItemOrder, $node->id])
+                ->values();
+        }
 
         if ($user !== null && $type->show_expired_placeholder && ! $this->hasActiveAccess($user)) {
             $selectedNodes->prepend($this->expiredPlaceholder());

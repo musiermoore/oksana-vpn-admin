@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Http\Controllers;
 
 use App\DTOs\XrayCustomConfig\XrayCustomConfigData;
+use App\DTOs\Subscription\SubscriptionBuildResult;
+use App\Services\Subscriptions\ConfigurationCatalog;
 use App\Http\Requests\XrayCustomConfig\StoreXrayDnsSettingsRequest;
 use App\Http\Requests\XrayCustomConfig\UpdateXrayCustomConfigRequest;
 use App\Models\ConfigGroup;
@@ -40,17 +42,30 @@ class XrayCustomConfigController extends Controller
         private readonly SubscriptionTypeRepository $subscriptionTypes,
     ) {}
 
-    public function index()
+    public function index(ConfigurationCatalog $catalog): \Inertia\Response
     {
         return $this->inertia('XrayCustomConfigs/Index', [
             'create_page_url' => route('xray-custom-configs.create'),
+            'sources' => $catalog->sources(),
+            'tools' => [
+                ['name' => 'Управление прокси', 'url' => route('proxies.index')],
+                ['name' => 'Управление внешними подписками', 'url' => route('vless-external-subscriptions.index')],
+                ['name' => 'Маршрутизация', 'url' => route('xray-routings.index')],
+                ['name' => 'Геоданные', 'url' => route('xray-geodata.index')],
+                ['name' => 'Общие настройки JSON', 'url' => route('xray-global-config.edit')],
+                ['name' => 'Группы в клиенте', 'url' => route('config-groups.index')],
+                ['name' => 'Каскады HAProxy', 'url' => route('proxy-groups.index')],
+                ['name' => 'Проверка узлов', 'url' => route('xray-inbound-health.index')],
+                ['name' => 'Ключи пользователей', 'url' => route('xray-configs.index')],
+                ['name' => 'Порядок старой выдачи', 'url' => route('servers.connect-order')],
+            ],
             'configs' => XrayCustomConfig::query()->with(['dnsSettings', 'geodata', 'clientGeodata', 'userAssignments', 'configGroups'])->latest('id')->get()->map(
                 fn (XrayCustomConfig $config): array => $this->payload($config)
             )->values(),
         ]);
     }
 
-    public function create()
+    public function create(Request $request, ConfigurationCatalog $catalog): \Inertia\Response
     {
         return $this->inertia('XrayCustomConfigs/Form', [
             ...$this->formProps(),
@@ -63,6 +78,7 @@ class XrayCustomConfigController extends Controller
                 'is_public' => true,
                 'is_free' => false,
                 'user_ids' => [],
+                ...$catalog->prefill((string) $request->query('type', ''), $request->integer('source')),
             ],
             'create_dns_url' => route('xray-dns-settings.store'),
             'create_geodata_url' => route('xray-geodata.store'),
@@ -86,6 +102,7 @@ class XrayCustomConfigController extends Controller
             $copy->name = $source->name.' (копия)';
             $copy->slug = $this->duplicateSlug($source->slug);
             $copy->is_active = false;
+            $copy->include_in_legacy = false;
             $copy->sort_order = (int) XrayCustomConfig::query()->max('sort_order') + 1;
             $copy->save();
 
@@ -187,12 +204,9 @@ class XrayCustomConfigController extends Controller
     ): JsonResponse {
         $user = $this->previewUser($request);
 
-        $result = $service->build($user, $xrayCustomConfig, $this->clientKey($request->query('app')));
+        $result = $service->build($user, $xrayCustomConfig, $this->clientKey($request->query('app')), includeConfigGroup: true);
 
-        return response()->json([
-            'user_id' => $user->id,
-            'content' => json_decode($result->content, true),
-        ]);
+        return $this->previewResponse($result, $user);
     }
 
     public function previewDraft(
@@ -213,14 +227,23 @@ class XrayCustomConfigController extends Controller
             ]))
             ->values());
         $config->load(['dnsSettings', 'geodata']);
+        $config->setRelation('configGroups', ConfigGroup::query()->whereKey($data->group_id ?? 0)->get());
 
         $user = $this->previewUser($request);
 
-        $result = $service->build($user, $config, $this->clientKey($request->query('app')));
+        $result = $service->build($user, $config, $this->clientKey($request->query('app')), includeConfigGroup: true);
+
+        return $this->previewResponse($result, $user);
+    }
+
+    private function previewResponse(SubscriptionBuildResult $result, User $user): JsonResponse
+    {
+        $isUri = $result->fileExtension === 'txt';
 
         return response()->json([
             'user_id' => $user->id,
-            'content' => json_decode($result->content, true),
+            'format' => $isUri ? 'uri' : 'json',
+            'content' => $isUri ? base64_decode($result->content, true) : json_decode($result->content, false, flags: JSON_THROW_ON_ERROR),
         ]);
     }
 
@@ -250,7 +273,7 @@ class XrayCustomConfigController extends Controller
         }
 
         $result = $service->build($user, $xrayCustomConfig, $this->clientKey($request->query('app')));
-        $response = response($request->boolean('base64') ? base64_encode($result->content) : $result->content);
+        $response = response($request->boolean('base64') && $result->fileExtension !== 'txt' ? base64_encode($result->content) : $result->content);
 
         foreach ($metadataService->buildHeaders(
             $user,
@@ -354,7 +377,9 @@ class XrayCustomConfigController extends Controller
                         'remark' => (string) data_get($inbound->params, 'remark', ''),
                     ])->values()->all(),
                 ])->values()->all(),
-                'external_subscriptions' => VlessExternalSubscription::query()->whereHas('configs')->with('configs')->ordered()->get(),
+                'external_subscriptions' => VlessExternalSubscription::query()->with('configs:id,vless_external_subscription_id,name')
+                    ->ordered()->get(['id', 'name']),
+
                 'proxies' => Proxy::query()->with('server:id,name')->orderBy('server_id')->orderBy('sort_order')->get(),
             ],
         ];
@@ -366,6 +391,10 @@ class XrayCustomConfigController extends Controller
         return [
             'id' => $config->id,
             'name' => $config->name,
+            'configuration_type' => $config->configuration_type,
+            'output_format' => $config->output_format,
+            'preserve_source_json' => $config->preserve_source_json,
+            'include_in_legacy' => $config->include_in_legacy,
             'subtitle' => $config->subtitle,
             'slug' => $config->slug,
             'description' => $config->description,
@@ -404,6 +433,7 @@ class XrayCustomConfigController extends Controller
                 ? $config->userAssignments->pluck('user_id')->map(static fn ($id): int => (int) $id)->all()
                 : [],
             'sort_order' => $config->sort_order,
+            'group_name' => $config->relationLoaded('configGroups') ? $config->configGroups->first()?->name : null,
             'group_id' => $config->relationLoaded('configGroups') ? $config->configGroups->first()?->id : $config->configGroups()->value('config_groups.id'),
             'dns_settings' => $config->relationLoaded('dnsSettings') && $config->dnsSettings !== null
                 ? ['id' => $config->dnsSettings->id, 'name' => $config->dnsSettings->name]

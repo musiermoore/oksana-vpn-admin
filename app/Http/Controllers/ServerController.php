@@ -92,6 +92,17 @@ class ServerController extends Controller
         ]);
     }
 
+    public function connectItems(Server $server): \Inertia\Response
+    {
+        $server->load(['xrayInbounds', 'proxies.hosts']);
+
+        return $this->inertia('XrayCustomConfigs/SourceOrder', [
+            'server_name' => $server->name,
+            'items' => (new ServerFormResource($server))->buildConnectItems(),
+            'submit_url' => route('servers.sort-connect-items', $server),
+        ]);
+    }
+
     /**
      * Update the specified resource in storage.
      */

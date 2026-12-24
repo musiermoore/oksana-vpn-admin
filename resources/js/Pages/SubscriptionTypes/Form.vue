@@ -97,7 +97,7 @@ const selectedItems = computed(() => localType.value.items
     .sort((left, right) => left.sort_order - right.sort_order)
     .map((item) => ({ ...item, key: sourceKey(item), source: catalogByKey.value.get(sourceKey(item)) })));
 function sourceFormatConflict(source) {
-    return source.source_type === 'xray_custom_config' && localType.value.format !== 'json';
+    return source.source_type === 'xray_custom_config' && localType.value.format !== (source.source?.output_format || source.output_format || 'json');
 }
 const isStaticFreeJson = computed(() => !localType.value.requires_user_token
     && localType.value.kind === 'connect_free' && localType.value.format === 'json');
@@ -357,7 +357,7 @@ watch(previewRequest, (request, previousRequest, onCleanup) => {
                 <AppButton :disabled="!canSave" @click="saveType">{{ saving ? 'Сохраняем…' : 'Сохранить' }}</AppButton>
             </div>
         </div>
-        <p v-if="hasFormatConflict" class="form-error">Выключите пользовательские профили Xray или выберите Xray JSON.</p>
+        <p v-if="hasFormatConflict" class="form-error">Отключите несовместимые профили или выберите соответствующий формат подписки.</p>
 
     </section>
 

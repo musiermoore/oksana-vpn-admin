@@ -21,6 +21,25 @@ final class XrayCustomProfileHealthChecker
         $this->recorder->runFlow('xray-custom', fn () => $this->checkConfigs($user));
     }
 
+    private function checkUriConfig(User $user, XrayCustomConfig $config): void
+    {
+        $nodes = $this->customConfigs->uriNodes($user, $config);
+        if ($nodes === []) {
+            $this->recorder->record('xray-custom', 'custom-'.$config->id, $config->name, [
+                'status' => SubscriptionProfileHealthCheck::STATUS_UNSUPPORTED,
+                'results' => [],
+                'error' => 'Для этого URI-профиля не найдены конфигурации технического пользователя.',
+            ]);
+
+            return;
+        }
+
+        foreach ($nodes as $node) {
+            $this->recorder->queueProbe('xray-custom', sha1($config->id.'|'.$node->id.'|'.$node->uri),
+                $node->meta['name'] ?? $node->serverName, 'connect-node', $node);
+        }
+    }
+
     private function checkConfigs(User $user): void
     {
         $configs = XrayCustomConfig::query()
@@ -29,6 +48,11 @@ final class XrayCustomProfileHealthChecker
             ->get();
 
         foreach ($configs as $config) {
+            if ($config->output_format === 'uri') {
+                $this->checkUriConfig($user, $config);
+                continue;
+            }
+
             $profiles = json_decode($this->customConfigs->build($user, $config)->content, true);
             $profiles = is_array($profiles) ? $profiles : [];
 

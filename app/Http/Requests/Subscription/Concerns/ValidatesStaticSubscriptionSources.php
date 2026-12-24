@@ -13,6 +13,21 @@ use Illuminate\Validation\Validator;
 
 trait ValidatesStaticSubscriptionSources
 {
+    private function validateProfileFormats(Validator $validator, array $items): void
+    {
+        $profiles = collect($items)->filter(fn ($item): bool => is_array($item)
+            && ($item['source_type'] ?? null) === SubscriptionTypeItem::SOURCE_XRAY_CUSTOM_CONFIG
+            && (bool) ($item['is_enabled'] ?? true) && isset($item['source_id']) && is_numeric($item['source_id']));
+        $formats = DB::table('xray_custom_configs')->whereIn('id', $profiles->pluck('source_id')->all())
+            ->pluck('output_format', 'id');
+
+        foreach ($profiles as $index => $item) {
+            if ($formats->get($item['source_id']) !== $this->input('format')) {
+                $validator->errors()->add("items.{$index}.source_type", 'Формат конфигурации должен совпадать с форматом подписки.');
+            }
+        }
+    }
+
     private function validateFreeSourceAccount(Validator $validator): void
     {
         if (! $this->filled('free_source_user_id')) {

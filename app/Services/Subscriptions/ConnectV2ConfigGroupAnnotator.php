@@ -45,6 +45,10 @@ final class ConnectV2ConfigGroupAnnotator
             ]);
 
         return array_map(function (NormalizedNode $node) use ($localGroups, $subscriptionGroups): NormalizedNode {
+            if ($node->meta['configuration_group_override'] ?? false) {
+                return $node;
+            }
+
             $group = $node->sourceType === 'external_subscription'
                 ? $subscriptionGroups->get((int) ($node->meta['external_subscription_id'] ?? 0))
                 : $localGroups->get($node->configId);

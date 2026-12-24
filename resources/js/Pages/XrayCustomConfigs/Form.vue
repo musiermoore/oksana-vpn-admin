@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import { useForm } from '@inertiajs/vue3';
+import { Head, router, useForm } from '@inertiajs/vue3';
 import AppLayout from '../../Layouts/AppLayout.vue';
 import JsonSectionEditor from '../../Shared/JsonSectionEditor.vue';
 import SiteRoutesSection from './SiteRoutesSection.vue';
@@ -26,6 +26,9 @@ const initial = props.config || {};
 const initialBase = initial.base_settings || {};
 const slugify = (value) => String(value || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 const form = useForm({
+    configuration_type: initial.configuration_type || (props.method === 'put' ? 'custom' : ''),
+    output_format: initial.output_format || 'json',
+    preserve_source_json: Boolean(initial.preserve_source_json),
     name: initial.name || '', slug: initial.slug || slugify(initial.name), description: initial.description || '', subtitle: initial.subtitle || '',
     dns_settings_id: initial.dns_settings_id || '', geodata_id: initial.geodata_id || '', geodata_by_client: initial.geodata_by_client || { incy: null, happ: null, v2raytun: null, other: null },
     xray_inbound_ids: initial.xray_inbound_ids || [], external_subscription_config_ids: initial.external_subscription_config_ids || [], external_subscription_ids: initial.external_subscription_ids || [],
@@ -33,6 +36,51 @@ const form = useForm({
     group_id: initial.group_id || '',
     is_active: initial.is_active ?? true, is_public: initial.is_public ?? true, is_free: initial.is_free ?? false, sort_order: initial.sort_order ?? 0,
 });
+const steps = [
+    { key: 'source', label: 'Тип и источник' },
+    { key: 'format', label: 'Формат' },
+    { key: 'routing', label: 'Роутинг' },
+    { key: 'groups', label: 'Группы' },
+    { key: 'preview', label: 'Превью' },
+];
+const activeStep = ref('source');
+const stepIndex = computed(() => steps.findIndex((step) => step.key === activeStep.value));
+const typeOptions = [
+    { value: 'inbound', label: 'Инбаунд', hint: 'Уже синхронизированный входящий узел сервера' },
+    { value: 'custom', label: 'Кастомный конфиг', hint: 'Комбинация любых источников' },
+    { value: 'proxy', label: 'Прокси', hint: 'Существующий прокси-узел' },
+    { value: 'external_subscription', label: 'Внешняя подписка', hint: 'Все актуальные конфиги выбранной подписки' },
+];
+const sourceFields = { inbound: 'xray_inbound_ids', proxy: 'proxy_ids', external_subscription: 'external_subscription_ids' };
+const jsonOptionsAvailable = computed(() => form.output_format === 'json' && !form.preserve_source_json);
+const chooseType = (type) => {
+    if (form.configuration_type === type) return;
+    if (props.method === 'put') return;
+    form.configuration_type = type;
+    Object.values(sourceFields).forEach((field) => { form[field] = []; });
+    form.external_subscription_config_ids = [];
+    form.preserve_source_json = false;
+    groups.value = [];
+};
+const singleSource = computed({
+    get: () => form[sourceFields[form.configuration_type]]?.[0] ?? '',
+    set: (value) => {
+        const field = sourceFields[form.configuration_type];
+        if (field) form[field] = value ? [Number(value)] : [];
+    },
+});
+const singleSourceOptions = computed(() => {
+    const targets = props.targets;
+    if (form.configuration_type === 'inbound') {
+        return (targets.servers || []).flatMap((server) => server.xray_inbounds.map((node) => ({ value: node.id, label: server.name + ' · ' + inboundLabel(node) })));
+    }
+    if (form.configuration_type === 'proxy') {
+        return (targets.proxies || []).map((proxy) => ({ value: proxy.id, label: (proxy.server?.name || 'Авто') + ' · ' + proxy.name }));
+    }
+    return (targets.external_subscriptions || []).map((source) => ({ value: source.id, label: source.name + ' · ' + (source.configs?.length || 0) + ' узлов' }));
+});
+const canChooseSource = computed(() => Boolean(form.configuration_type) && (form.configuration_type === 'custom' || singleSourceOptions.value.some((item) => item.value === singleSource.value)));
+const goToStep = (key) => { activeStep.value = key; };
 const slugManuallyEdited = ref(Boolean(initial.slug && initial.slug !== slugify(initial.name)));
 watch(() => form.name, (name) => {
     if (!slugManuallyEdited.value) {
@@ -70,6 +118,8 @@ const previewExpanded = ref(true);
 const previewCopied = ref(false);
 const previewRefreshScheduled = ref(false);
 let previewRefreshTimer = null;
+let previewRevision = 0;
+let previewRequest = 0;
 const modal = ref(null);
 const modalForm = ref({});
 const modalError = ref('');
@@ -283,17 +333,16 @@ const toggleMemberSubscriptionExpanded = (id) => { const next = new Set(groupMem
 const toggleAllGroupMembers = (field, members, value) => members.forEach((member) => activeGroup.value && toggleGroup(activeGroup.value, field, member.id, value));
 const toggleMemberServer = (server, value) => server.xray_inbounds.forEach((inbound) => activeGroup.value && toggleGroup(activeGroup.value, 'xray_inbound_ids', inbound.id, value));
 const toggleMemberSubscription = (subscription, value) => activeGroup.value && toggleGroup(activeGroup.value, 'external_subscription_ids', subscription.id, value);
-const buildGroups = () => groups.value.map(({ _tagManuallyEdited, _menuOpen, ...group }, index) => ({ ...group, xray_inbound_ids: group.xray_inbound_ids.filter((id) => checked('xray_inbound_ids', id)), external_subscription_config_ids: [], external_subscription_ids: (group.external_subscription_ids || []).filter((id) => checked('external_subscription_ids', id)), proxy_ids: group.proxy_ids.filter((id) => checked('proxy_ids', id)), sort_order: index }));
-watch([form, settings, baseSettingsJson, groups], () => { hasUnsavedChanges.value = true; }, { deep: true });
-watch([form, settings, baseSettingsJson, groups, siteRoutings], () => {
-    if (!previewContent.value) {
-        return;
-    }
-
-    if (previewRefreshTimer) {
-        window.clearTimeout(previewRefreshTimer);
-    }
-
+const buildGroups = () => groups.value.map(({ _tagManuallyEdited, _menuOpen, ...group }, index) => ({ ...group, xray_inbound_ids: group.xray_inbound_ids.filter((id) => checked('xray_inbound_ids', id)), external_subscription_config_ids: (group.external_subscription_config_ids || []).filter((id) => checked('external_subscription_config_ids', id)), external_subscription_ids: (group.external_subscription_ids || []).filter((id) => checked('external_subscription_ids', id)), proxy_ids: group.proxy_ids.filter((id) => checked('proxy_ids', id)), sort_order: index }));
+watch([() => form.data(), settings, baseSettingsJson, groups], () => { hasUnsavedChanges.value = true; }, { deep: true });
+watch([() => form.data(), settings, baseSettingsJson, groups, siteRoutings, previewMode, previewClient, previewUserId], () => {
+    const hadPreview = Boolean(previewContent.value) || previewRefreshScheduled.value;
+    previewRevision += 1;
+    previewContent.value = null;
+    previewError.value = '';
+    if (previewRefreshTimer) window.clearTimeout(previewRefreshTimer);
+    previewRefreshScheduled.value = false;
+    if (!hadPreview || activeStep.value !== 'preview') return;
     previewRefreshScheduled.value = true;
     previewRefreshTimer = window.setTimeout(async () => {
         previewRefreshScheduled.value = false;
@@ -329,6 +378,7 @@ const parseBaseSettings = () => {
     }
 };
 const buildBaseSettings = () => {
+    if (!jsonOptionsAvailable.value) return {};
     const base = parseBaseSettings();
     if (base === null) return null;
     return { ...base, log: { ...(base.log || {}), loglevel: settings.value.loglevel }, routing: { ...(base.routing || {}), domainStrategy: settings.value.domainStrategy } };
@@ -381,15 +431,31 @@ const requestPayload = (baseSettings = buildBaseSettings()) => ({
     is_public: Boolean(form.is_public),
     is_free: Boolean(form.is_free),
     user_ids: ids('user_ids'),
-    external_subscription_config_ids: [],
+    external_subscription_config_ids: form.external_subscription_ids.length > 0 ? [] : ids('external_subscription_config_ids'),
+    dns_settings_id: jsonOptionsAvailable.value ? form.dns_settings_id || null : null,
+    geodata_id: jsonOptionsAvailable.value ? form.geodata_id || null : null,
+    geodata_by_client: jsonOptionsAvailable.value ? Object.fromEntries(Object.entries(form.geodata_by_client || {}).map(([key, id]) => [key, id || null])) : {},
+    site_routing_ids: jsonOptionsAvailable.value ? ids('site_routing_ids') : [],
+    preserve_source_json: form.output_format === 'json' && form.configuration_type === 'external_subscription' && form.preserve_source_json,
     base_settings_json: JSON.stringify(baseSettings || {}),
-    outbound_groups_json: JSON.stringify(buildGroups()),
+    outbound_groups_json: JSON.stringify(jsonOptionsAvailable.value ? buildGroups() : []),
 });
-const submit = () => { const baseSettings = buildBaseSettings(); if (baseSettings === null) return; const request = form.transform((data) => ({ ...data, ...requestPayload(baseSettings), dns_settings_id: data.dns_settings_id || null, geodata_id: data.geodata_id || null, geodata_by_client: Object.fromEntries(Object.entries(data.geodata_by_client || {}).map(([key, id]) => [key, id || null])) })); props.method === 'put' ? request.put(props.submit_url) : request.post(props.submit_url); };
+const submit = () => {
+    if (!canChooseSource.value) { goToStep('source'); return; }
+    const baseSettings = buildBaseSettings();
+    if (baseSettings === null) { goToStep('routing'); return; }
+    if (!jsonOptionsAvailable.value && props.method === 'put' && (props.config?.output_format === 'json' || !props.config?.output_format)
+        && !props.config?.preserve_source_json && !window.confirm('В выбранном режиме собственный роутинг, DNS и балансировка не сохраняются. Продолжить?')) return;
+    const request = form.transform((data) => ({ ...data, ...requestPayload(baseSettings) }));
+    const options = { preserveScroll: true, onSuccess: () => { hasUnsavedChanges.value = false; } };
+    props.method === 'put' ? request.put(props.submit_url, options) : request.post(props.submit_url, options);
+};
 const preview = async () => {
     const baseSettings = buildBaseSettings();
-    if (baseSettings === null) return;
-
+    if (baseSettings === null || !canChooseSource.value) return;
+    const revision = previewRevision;
+    const requestId = ++previewRequest;
+    previewContent.value = null;
     previewing.value = true;
     previewError.value = '';
     try {
@@ -405,18 +471,22 @@ const preview = async () => {
             }),
         });
         const payload = await response.json();
+        if (revision !== previewRevision || requestId !== previewRequest) return;
         if (!response.ok) {
-            previewError.value = payload.message || 'Не удалось построить предпросмотр.';
+            previewError.value = Object.values(payload.errors || {}).flat().join(' · ') || payload.message || 'Не удалось построить предпросмотр.';
             return;
         }
         previewContent.value = payload;
     } catch {
-        previewError.value = 'Не удалось построить предпросмотр.';
+        if (revision === previewRevision && requestId === previewRequest) previewError.value = 'Не удалось построить предпросмотр.';
     } finally {
-        previewing.value = false;
+        if (requestId === previewRequest) previewing.value = false;
     }
 };
-const previewJson = computed(() => previewContent.value ? JSON.stringify(previewContent.value, null, 2) : '');
+const previewJson = computed(() => previewContent.value
+    ? (previewContent.value.format === 'uri' ? previewContent.value.content || 'Нет доступных URI' : JSON.stringify(previewContent.value.content, null, 2))
+    : '');
+const previewFormatLabel = computed(() => form.output_format === 'uri' ? 'URI' : 'JSON');
 const copyPreview = async () => {
     if (!previewJson.value) return;
     await navigator.clipboard.writeText(previewJson.value);
@@ -478,54 +548,41 @@ const saveResource = async () => {
     <Head :title="props.method === 'put' ? 'Редактирование конфигурации Xray' : 'Создание конфигурации Xray'" />
     <section class="page-card stack xray-config-form">
         <div class="page-header"><div><h1>{{ props.method === 'put' ? 'Редактирование конфигурации Xray' : 'Создание конфигурации Xray' }}</h1></div></div>
-        <form class="grid grid--two" @submit.prevent="submit">
-            <div class="form-section">
-                <h2>Основная информация</h2>
-                <div class="grid grid--two">
-                    <label class="field"><span>Название конфигурации</span><AppInput v-model="form.name" required /></label>
-                    <label class="field"><span>Группа конфигураций</span><AppSelect v-model="form.group_id" :options="[{ value: '', label: 'Без группы' }, ...props.groups.map((group) => ({ value: group.id, label: group.name }))]" /></label>
-                    <label class="field"><span>Подпись в клиенте</span><AppInput v-model="form.subtitle" placeholder="Например: Только мессенджеры через VPN" /></label>
-                    <label class="field"><span>Короткое имя</span><AppInput v-model="form.slug" required @input="slugManuallyEdited = true" /><small>Создаётся автоматически на основе названия.</small></label>
-                    <label class="field"><span>Порядок в JSON-подписке</span><AppInput v-model="form.sort_order" type="number" min="0" /></label>
-                    <label class="field basic-description"><span>Описание</span><AppTextarea v-model="form.description" rows="3" /></label>
-                    <label class="field basic-status"><span>Статус</span><AppCheckbox v-model="form.is_active" enabled-label="Активна" disabled-label="Отключена" /></label>
-                    <label class="field basic-status"><span>Доступна всем<AppHelpTip text="Если выключить, конфигурация будет доступна только выбранным пользователям из списка ниже." /></span><AppCheckbox v-model="form.is_public" enabled-label="Все пользователи" disabled-label="Только выбранные" /></label>
-                    <label class="field basic-status"><span>Бесплатная<AppHelpTip text="В новых типах подписок такая конфигурация может выдаваться пользователям без активного доступа через персональную ссылку. Для закрытой конфигурации также требуется назначение пользователю." /></span><AppCheckbox v-model="form.is_free" enabled-label="Доступна без доступа" disabled-label="Требует активного доступа" /></label>
-                </div>
+        <form class="grid grid--two" novalidate @submit.prevent="submit">
+            <div class="configuration-steps">
+                <button v-for="(step, index) in steps" :key="step.key" type="button" class="configuration-step"
+                    :class="{ 'is-current': activeStep === step.key }" :aria-current="activeStep === step.key ? 'step' : undefined"
+                    :disabled="index > 0 && !canChooseSource" @click="goToStep(step.key)">
+                    <span>{{ index + 1 }}</span>{{ step.label }}
+                </button>
             </div>
-            <div v-if="!form.is_public" class="source-section user-assignment-section">
-                <div class="source-section__header">
-                    <div><h2>Назначенные пользователи</h2><p>Закрытая конфигурация появится только в подписках выбранных пользователей.</p></div>
-                    <strong>{{ ids('user_ids').length }} выбрано</strong>
-                </div>
-                <AppInput v-model="userSearch" placeholder="Найти пользователя по имени или ID в Telegram" />
-                <div class="user-assignment-list">
-                    <label v-for="user in visibleUsers" :key="user.id" class="user-assignment-row">
-                        <input type="checkbox" :checked="checked('user_ids', user.id)" @change="toggle('user_ids', user.id, $event.target.checked)">
-                    <span><strong>{{ user.full_name || user.telegram_id }}</strong><small>ID в Telegram: {{ user.telegram_id || '—' }}</small></span>
+            <div v-if="Object.keys(form.errors).length" class="configuration-errors" role="alert">
+                <strong>Проверьте настройки</strong>
+                <div v-for="(error, field) in form.errors" :key="field">{{ error }}</div>
+            </div>
+            <div v-show="activeStep === 'source'" class="configuration-panel">
+                <div class="form-section">
+                    <h2>Тип конфигурации</h2>
+                    <div class="configuration-types">
+                        <button v-for="type in typeOptions" :key="type.value" type="button" class="configuration-type"
+                            :class="{ 'is-current': form.configuration_type === type.value }"
+                            :aria-pressed="form.configuration_type === type.value" :disabled="props.method === 'put' && form.configuration_type !== type.value"
+                            @click="chooseType(type.value)">
+                            <strong>{{ type.label }}</strong><small>{{ type.hint }}</small>
+                        </button>
+                    </div>
+                    <label v-if="form.configuration_type && form.configuration_type !== 'custom'" class="field">
+                        <span>Существующий источник</span>
+                        <AppSelect v-model="singleSource" :options="singleSourceOptions" filter placeholder="Выберите источник" />
+                        <small v-if="singleSource && !singleSourceOptions.some((source) => source.value === singleSource)">Источник недоступен. Выберите другой.</small>
                     </label>
-                    <p v-if="visibleUsers.length === 0" class="source-empty">Нет пользователей, подходящих под поиск.</p>
+                    <small v-if="form.configuration_type === 'inbound'">Создание и настройка инбаундов в 3x-ui здесь не выполняются.</small>
+                    <div v-if="form.configuration_type === 'proxy' || form.configuration_type === 'external_subscription'" class="resource-actions">
+                        <AppButton variant="secondary" target="_blank" :href="form.configuration_type === 'proxy' ? '/proxies/create' : '/vless-external-subscriptions/create'">Новый источник</AppButton>
+                        <AppButton variant="secondary" type="button" @click="router.reload({ only: ['targets'] })">Обновить список</AppButton>
+                    </div>
                 </div>
-                <small v-if="form.errors.user_ids" class="field-error">{{ form.errors.user_ids }}</small>
-            </div>
-            <JsonSectionEditor v-model="resourcesJson" title="Ресурсы" description="Выберите DNS и геоданные для этой конфигурации." :json-editable="false">
-                <div class="grid grid--two">
-                    <div class="field resource-field"><span>Настройки DNS</span><AppSelect v-model="form.dns_settings_id" :options="dnsOptions.map((item) => ({ value: item.id, label: item.name }))" placeholder="Выберите настройки DNS" /><div class="resource-actions"><AppButton class="resource-action" variant="secondary" type="button" @click="openResourceModal('dns')">+ Создать настройки DNS</AppButton><AppButton v-if="dnsOptions.find((item) => item.id === Number(form.dns_settings_id))" class="resource-action" variant="secondary" type="button" @click="openResourceModal('dns', dnsOptions.find((item) => item.id === Number(form.dns_settings_id)))">Изменить выбранные настройки DNS</AppButton></div></div>
-                    <div class="field resource-field"><span>Резервные геоданные</span><AppSelect v-model="form.geodata_id" :options="geodataOptions.map((item) => ({ value: item.id, label: item.name }))" placeholder="Выберите источник геоданных" /><AppButton class="resource-action" variant="secondary" type="button" @click="openResourceModal('geodata')">+ Создать источник</AppButton></div>
-                </div>
-                <div class="client-geodata-grid">
-                    <label v-for="client in [{ key: 'incy', label: 'Incy' }, { key: 'happ', label: 'Happ' }, { key: 'v2raytun', label: 'V2RayTun' }, { key: 'other', label: 'Другое' }]" :key="client.key" class="field"><span>{{ client.label }}</span><AppSelect v-model="form.geodata_by_client[client.key]" :options="geodataOptions.map((item) => ({ value: item.id, label: item.name }))" placeholder="Без отдельного выбора" /></label>
-                </div>
-                <small class="form-hint">Если отдельный источник не выбран, используется резервный. Названия геоданных могут быть любыми.</small>
-            </JsonSectionEditor>
-            <JsonSectionEditor v-model="baseSettingsJson" title="Основные настройки" description="Основные настройки профиля Xray: маршрутизация, журналирование, policy и observatory.">
-                <div class="grid grid--two">
-                    <label class="field"><span>Стратегия доменов</span><AppSelect v-model="settings.domainStrategy" :options="domainStrategyOptions" /></label>
-                    <label class="field"><span>Уровень журнала</span><AppSelect v-model="settings.loglevel" :options="logLevelOptions" /></label>
-                </div>
-                <small v-if="baseSettingsError" class="form-error">{{ baseSettingsError }}</small>
-            </JsonSectionEditor>
-            <div class="source-section">
+            <div v-if="form.configuration_type === 'custom'" class="source-section">
                 <div class="source-section__header"><div><h2>Источники</h2><p>Выберите источники исходящих подключений для этой конфигурации.</p></div><strong>{{ totalSourcesSelected }} выбрано</strong></div>
                 <div class="source-picker">
                     <div class="source-picker__header"><h3>Локальные серверы и входящие узлы</h3><strong>{{ localSelectedCount }} выбрано</strong></div>
@@ -564,6 +621,91 @@ const saveResource = async () => {
                     <div class="source-list source-list--flat"><label v-for="proxy in visibleProxies" :key="proxy.id" class="source-child-row"><input type="checkbox" :checked="checked('proxy_ids', proxy.id)" @change="toggle('proxy_ids', proxy.id, $event.target.checked)"><span>{{ countryFlag(proxy.server?.name) }} {{ proxy.server?.name || 'Авто' }} · {{ proxy.name }}<small>{{ proxy.is_ready ? 'Доступен' : 'Недоступен' }}</small></span></label><p v-if="visibleProxies.length === 0" class="source-empty">Нет прокси-узлов по заданным условиям.</p></div>
                 </div>
             </div>
+            <div class="form-section">
+                <h2>Основная информация</h2>
+                <div class="grid grid--two">
+                    <label class="field"><span>Название конфигурации</span><AppInput v-model="form.name" required /></label>
+                    <label class="field"><span>Подпись в клиенте</span><AppInput v-model="form.subtitle" placeholder="Например: Только мессенджеры через VPN" /></label>
+                    <label class="field"><span>Короткое имя</span><AppInput v-model="form.slug" required @input="slugManuallyEdited = true" /><small>Создаётся автоматически на основе названия.</small></label>
+                    <label class="field"><span>Порядок конфигурации</span><AppInput v-model="form.sort_order" type="number" min="0" /></label>
+                    <label class="field basic-description"><span>Описание</span><AppTextarea v-model="form.description" rows="3" /></label>
+                    <label class="field basic-status"><span>Статус</span><AppCheckbox v-model="form.is_active" enabled-label="Активна" disabled-label="Отключена" /></label>
+                    <label class="field basic-status"><span>Доступна всем<AppHelpTip text="Если выключить, конфигурация будет доступна только выбранным пользователям из списка ниже." /></span><AppCheckbox v-model="form.is_public" enabled-label="Все пользователи" disabled-label="Только выбранные" /></label>
+                    <label class="field basic-status"><span>Бесплатная<AppHelpTip text="В новых типах подписок такая конфигурация может выдаваться пользователям без активного доступа через персональную ссылку. Для закрытой конфигурации также требуется назначение пользователю." /></span><AppCheckbox v-model="form.is_free" enabled-label="Доступна без доступа" disabled-label="Требует активного доступа" /></label>
+                </div>
+            </div>
+            <div v-if="!form.is_public" class="source-section user-assignment-section">
+                <div class="source-section__header">
+                    <div><h2>Назначенные пользователи</h2><p>Закрытая конфигурация появится только в подписках выбранных пользователей.</p></div>
+                    <strong>{{ ids('user_ids').length }} выбрано</strong>
+                </div>
+                <AppInput v-model="userSearch" placeholder="Найти пользователя по имени или ID в Telegram" />
+                <div class="user-assignment-list">
+                    <label v-for="user in visibleUsers" :key="user.id" class="user-assignment-row">
+                        <input type="checkbox" :checked="checked('user_ids', user.id)" @change="toggle('user_ids', user.id, $event.target.checked)">
+                    <span><strong>{{ user.full_name || user.telegram_id }}</strong><small>ID в Telegram: {{ user.telegram_id || '—' }}</small></span>
+                    </label>
+                    <p v-if="visibleUsers.length === 0" class="source-empty">Нет пользователей, подходящих под поиск.</p>
+                </div>
+                <small v-if="form.errors.user_ids" class="field-error">{{ form.errors.user_ids }}</small>
+            </div>
+            </div>
+            <div v-show="activeStep === 'format'" class="configuration-panel">
+                <div class="form-section">
+                    <h2>Формат выдачи</h2>
+                    <div class="configuration-types configuration-types--two">
+                        <button type="button" class="configuration-type" :class="{ 'is-current': form.output_format === 'json' }" :aria-pressed="form.output_format === 'json'" @click="form.output_format = 'json'">
+                            <strong>Xray JSON</strong><small>Роутинг, DNS, геоданные, балансировка и группы.</small>
+                        </button>
+                        <button type="button" class="configuration-type" :class="{ 'is-current': form.output_format === 'uri' }" :aria-pressed="form.output_format === 'uri'" @click="form.output_format = 'uri'; form.preserve_source_json = false">
+                            <strong>URI / Base64</strong><small>Стандартные ссылки; произвольные правила Xray не передаются.</small>
+                        </button>
+                    </div>
+                    <label v-if="form.output_format === 'json' && form.configuration_type === 'external_subscription'" class="field-row">
+                        <input v-model="form.preserve_source_json" type="checkbox">
+                        Использовать роутинг и настройки исходного JSON
+                    </label>
+                    <small v-if="!jsonOptionsAvailable">Собственные настройки роутинга и балансировки в этом режиме не применяются.</small>
+                    <small>Для URI из импортированного JSON передаётся только совместимая ссылка узла, без исходной маршрутизации и балансировки.</small>
+                    <small>Формат должен совпадать с форматом подписки, в которую будет добавлена конфигурация.</small>
+                </div>
+            </div>
+            <div v-show="activeStep === 'routing'" class="configuration-panel">
+                <p v-if="!jsonOptionsAvailable" class="configuration-note">{{ form.output_format === 'uri' ? 'URI не поддерживает произвольные настройки DNS и маршрутизации.' : 'Используются правила и настройки импортированного JSON; для URI-узлов — стандартные настройки.' }}</p>
+                <template v-if="jsonOptionsAvailable">
+            <JsonSectionEditor v-model="resourcesJson" title="Ресурсы" description="Выберите DNS и геоданные для этой конфигурации." :json-editable="false">
+                <div class="grid grid--two">
+                    <div class="field resource-field"><span>Настройки DNS</span><AppSelect v-model="form.dns_settings_id" :options="dnsOptions.map((item) => ({ value: item.id, label: item.name }))" placeholder="Выберите настройки DNS" /><div class="resource-actions"><AppButton class="resource-action" variant="secondary" type="button" @click="openResourceModal('dns')">+ Создать настройки DNS</AppButton><AppButton v-if="dnsOptions.find((item) => item.id === Number(form.dns_settings_id))" class="resource-action" variant="secondary" type="button" @click="openResourceModal('dns', dnsOptions.find((item) => item.id === Number(form.dns_settings_id)))">Изменить выбранные настройки DNS</AppButton></div></div>
+                    <div class="field resource-field"><span>Резервные геоданные</span><AppSelect v-model="form.geodata_id" :options="geodataOptions.map((item) => ({ value: item.id, label: item.name }))" placeholder="Выберите источник геоданных" /><AppButton class="resource-action" variant="secondary" type="button" @click="openResourceModal('geodata')">+ Создать источник</AppButton></div>
+                </div>
+                <div class="client-geodata-grid">
+                    <label v-for="client in [{ key: 'incy', label: 'Incy' }, { key: 'happ', label: 'Happ' }, { key: 'v2raytun', label: 'V2RayTun' }, { key: 'other', label: 'Другое' }]" :key="client.key" class="field"><span>{{ client.label }}</span><AppSelect v-model="form.geodata_by_client[client.key]" :options="geodataOptions.map((item) => ({ value: item.id, label: item.name }))" placeholder="Без отдельного выбора" /></label>
+                </div>
+                <small class="form-hint">Если отдельный источник не выбран, используется резервный. Названия геоданных могут быть любыми.</small>
+            </JsonSectionEditor>
+            <JsonSectionEditor v-model="baseSettingsJson" title="Основные настройки" description="Основные настройки профиля Xray: маршрутизация, журналирование, policy и observatory.">
+                <div class="grid grid--two">
+                    <label class="field"><span>Стратегия доменов</span><AppSelect v-model="settings.domainStrategy" :options="domainStrategyOptions" /></label>
+                    <label class="field"><span>Уровень журнала</span><AppSelect v-model="settings.loglevel" :options="logLevelOptions" /></label>
+                </div>
+                <small v-if="baseSettingsError" class="form-error">{{ baseSettingsError }}</small>
+            </JsonSectionEditor>
+            <SiteRoutesSection v-model="form.site_routing_ids" :routings="siteRoutings"
+                :create-url="props.create_site_routing_url"
+                :groups="groupOptions"
+                :error="form.errors.site_routing_ids || form.errors['site_routing_ids.0']"
+                @saved="updateSiteRouting" />
+                </template>
+            </div>
+            <div v-show="activeStep === 'groups'" class="configuration-panel">
+                <div class="form-section">
+                    <h2>Группа в клиенте</h2>
+                    <p>Группа отображения профиля, не группа каскада HAProxy.</p>
+                    <label class="field"><span>Группа конфигураций</span><AppSelect v-model="form.group_id" placeholder="Без группы" :options="[{ value: '', label: 'Без группы' }, ...props.groups.map((group) => ({ value: group.id, label: group.name }))]" /></label>
+                    <div class="resource-actions"><AppButton variant="secondary" target="_blank" href="/config-groups">Управление группами</AppButton><AppButton variant="secondary" type="button" @click="router.reload({ only: ['groups'] })">Обновить список</AppButton></div>
+                    <small v-if="form.output_format === 'uri'">URI-ссылки не передают отдельное поле группы; оно используется в каталоге и JSON-предпросмотре.</small>
+                </div>
+                <template v-if="jsonOptionsAvailable">
             <JsonSectionEditor v-model="groupsJson" title="Группы исходящих подключений" description="Объединяйте серверы, подписки и proxy-ноды в группы с балансировкой и резервными маршрутами.">
                 <div class="groups-section">
                     <div class="groups-section__header"><AppButton variant="secondary" type="button" @click="addGroup">+ Добавить группу</AppButton></div>
@@ -579,12 +721,17 @@ const saveResource = async () => {
                     </article>
                 </div>
             </JsonSectionEditor>
-            <SiteRoutesSection v-model="form.site_routing_ids" :routings="siteRoutings"
-                :create-url="props.create_site_routing_url"
-                :groups="groupOptions"
-                :error="form.errors.site_routing_ids || form.errors['site_routing_ids.0']"
-                @saved="updateSiteRouting" />
-            <div class="config-form-footer"><span :class="{ 'is-dirty': hasUnsavedChanges }">{{ hasUnsavedChanges ? 'Есть несохранённые изменения' : 'Все изменения сохранены' }}</span><div class="actions"><button type="button" class="footer-cancel" @click="cancelEditing">Отмена</button><AppButton type="submit" :disabled="form.processing">Сохранить конфигурацию</AppButton></div></div>
+                </template>
+                <p v-else class="configuration-note">Балансировка доступна только в JSON с собственными настройками.</p>
+            </div>
+            <div v-show="activeStep === 'preview'" class="configuration-panel">
+                <p class="configuration-note">Проверьте результат для выбранного пользователя ниже. Для добавления в выдачу используйте раздел «Подписки» после сохранения.</p>
+            </div>
+            <div class="configuration-step-actions">
+                <AppButton v-if="stepIndex > 0" variant="secondary" type="button" @click="goToStep(steps[stepIndex - 1].key)">Назад</AppButton>
+                <AppButton v-if="stepIndex < steps.length - 1" type="button" :disabled="!canChooseSource" @click="goToStep(steps[stepIndex + 1].key)">Далее</AppButton>
+            </div>
+            <div class="config-form-footer"><span :class="{ 'is-dirty': hasUnsavedChanges }">{{ props.method === 'post' ? 'Новая конфигурация' : (hasUnsavedChanges ? 'Есть несохранённые изменения' : 'Все изменения сохранены') }}</span><div class="actions"><button type="button" class="footer-cancel" @click="cancelEditing">Отмена</button><AppButton type="submit" :disabled="form.processing || !canChooseSource">Сохранить конфигурацию</AppButton></div></div>
         </form>
         <div v-if="activeGroup" class="group-member-modal" @click.self="closeGroupMemberPicker">
             <section class="group-member-modal__card page-card stack">
@@ -601,10 +748,10 @@ const saveResource = async () => {
             </section>
         </div>
     </section>
-    <section class="page-card stack preview-section">
+    <section v-show="activeStep === 'preview'" class="page-card stack preview-section">
         <div class="preview-section__header">
             <button type="button" class="preview-section__toggle" :aria-expanded="previewExpanded" @click="previewExpanded = !previewExpanded">
-                <span><strong>Предпросмотр JSON</strong><small>Проверка итоговой конфигурации до сохранения</small></span>
+                <span><strong>Предпросмотр {{ previewFormatLabel }}</strong><small>Проверка итоговой конфигурации до сохранения</small></span>
                 <span class="source-chevron">{{ previewExpanded ? '⌄' : '›' }}</span>
             </button>
             <span v-if="previewRefreshScheduled" class="preview-section__status">Обновится через 10 секунд</span>
@@ -613,10 +760,10 @@ const saveResource = async () => {
             <label class="field-row"><input v-model="previewMode" type="radio" value="admin"> От имени администратора</label>
             <label class="field-row"><input v-model="previewMode" type="radio" value="user"> От имени пользователя</label>
             <AppSelect v-if="previewMode === 'user'" v-model="previewUserId" :options="props.users.map((user) => ({ value: user.id, label: user.full_name || user.telegram_id }))" />
-            <AppSelect v-model="previewClient" :options="[{ value: 'incy', label: 'Incy' }, { value: 'happ', label: 'Happ' }, { value: 'v2raytun', label: 'V2RayTun' }, { value: 'other', label: 'Другое' }]" />
+            <AppSelect v-if="form.output_format === 'json'" v-model="previewClient" :options="[{ value: 'incy', label: 'Incy' }, { value: 'happ', label: 'Happ' }, { value: 'v2raytun', label: 'V2RayTun' }, { value: 'other', label: 'Другое' }]" />
             <div class="preview-section__actions">
-                <AppButton variant="secondary" type="button" :disabled="previewing" @click="preview">{{ previewing ? 'Загрузка…' : 'Предпросмотр JSON' }}</AppButton>
-                <AppButton v-if="previewContent" variant="secondary" type="button" @click="copyPreview">{{ previewCopied ? 'Скопировано' : 'Копировать JSON' }}</AppButton>
+                <AppButton variant="secondary" type="button" :disabled="previewing" @click="preview">{{ previewing ? 'Загрузка…' : 'Предпросмотр ' + previewFormatLabel }}</AppButton>
+                <AppButton v-if="previewContent" variant="secondary" type="button" @click="copyPreview">{{ previewCopied ? 'Скопировано' : 'Копировать ' + previewFormatLabel }}</AppButton>
             </div>
             <p v-if="previewError" class="form-error" role="alert">{{ previewError }}</p>
             <pre v-if="previewContent" class="preview-json">{{ previewJson }}</pre>
@@ -626,6 +773,19 @@ const saveResource = async () => {
 </template>
 
 <style scoped>
+.configuration-steps, .configuration-step-actions { display: flex; flex-wrap: wrap; gap: .6rem; grid-column: 1 / -1; }
+.configuration-step-actions { justify-content: flex-end; }
+.configuration-step { display: flex; align-items: center; gap: .5rem; border: 1px solid var(--border, #b9c3d2); border-radius: .65rem; background: transparent; color: inherit; padding: .65rem .85rem; cursor: pointer; }
+.configuration-step span { font-size: .75rem; opacity: .8; }
+.configuration-step.is-current, .configuration-type.is-current { border-color: #4285ed; box-shadow: inset 0 0 0 1px #4285ed; }
+.configuration-step:disabled, .configuration-type:disabled { opacity: .55; cursor: default; }
+.configuration-panel { grid-column: 1 / -1; display: grid; gap: 1rem; min-width: 0; }
+.configuration-types { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: .7rem; margin-bottom: 1rem; }
+.configuration-type { display: grid; text-align: left; gap: .4rem; padding: 1rem; border: 1px solid var(--border, #b9c3d2); border-radius: .75rem; background: transparent; color: inherit; cursor: pointer; }
+.configuration-type small, .configuration-note { opacity: .8; }
+.configuration-errors { grid-column: 1 / -1; color: var(--danger, #d33); display: grid; gap: .35rem; }
+.configuration-panel > .source-section, .configuration-panel > .form-section, .configuration-panel > :deep(.json-section) { margin: 0; }
+
 .xray-config-form > form {
     row-gap: 1rem;
 }

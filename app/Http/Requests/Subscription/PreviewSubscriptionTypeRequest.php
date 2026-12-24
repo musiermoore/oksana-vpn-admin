@@ -69,16 +69,7 @@ final class PreviewSubscriptionTypeRequest extends DataFormRequest
                 }
             }
 
-            foreach ($items as $index => $item) {
-                if (
-                    is_array($item)
-                    && ($item['source_type'] ?? null) === SubscriptionTypeItem::SOURCE_XRAY_CUSTOM_CONFIG
-                    && (bool) ($item['is_enabled'] ?? true)
-                    && $this->input('format') !== SubscriptionType::FORMAT_JSON
-                ) {
-                    $validator->errors()->add("items.{$index}.source_type", 'Пользовательские профили Xray доступны только для JSON-формата.');
-                }
-            }
+            $this->validateProfileFormats($validator, $items);
         });
     }
 }

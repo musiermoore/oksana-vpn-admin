@@ -47,6 +47,7 @@ final class StaticFreeXrayProfiles
     public function errorMessage(?string $reason): string
     {
         return match ($reason) {
+            'format' => 'Профиль имеет формат URI. Для статической Free необходим JSON.',
             'inactive' => 'Профиль Xray выключен. Включите его в настройках профиля.',
             'private' => 'Профиль Xray закрытый. Без токена можно выдавать только публичные профили.',
             'paid' => 'Профиль Xray платный. Отметьте «Бесплатная» в настройках самого профиля.',
@@ -163,6 +164,7 @@ final class StaticFreeXrayProfiles
         Collection $chosenLocal,
     ): ?string {
         return match (true) {
+            $config->output_format !== 'json' => 'format',
             ! $config->is_active => 'inactive',
             ! $config->is_public => 'private',
             ! $config->is_free => 'paid',

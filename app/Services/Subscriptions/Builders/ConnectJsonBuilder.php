@@ -11,6 +11,7 @@ use App\Models\XrayCustomConfigOutboundGroup;
 use App\Models\XrayRouting;
 use App\Models\XrayRoutingGeodata;
 use App\Services\Subscriptions\ConnectJsonProfileSettingsProvider;
+use App\Services\Subscriptions\ConfigurationSourceSelector;
 use App\Services\Subscriptions\XrayGeodataAssetService;
 use App\Services\Subscriptions\SubscriptionUriParser;
 use App\Services\Subscriptions\XrayJsonProfileNormalizer;
@@ -85,6 +86,11 @@ class ConnectJsonBuilder implements SubscriptionBuilder
         bool $includeConfigGroup = false,
     ): SubscriptionBuildResult
     {
+        if ($customConfig->configuration_type !== 'custom') {
+            $selector = new ConfigurationSourceSelector;
+            $selected = $selector->select($nodes, $customConfig);
+            $nodes = array_map(fn (NormalizedNode $node): NormalizedNode => $selector->withProfileMetadata($node, $customConfig, count($selected) > 1), $selected);
+        }
         if ($customConfig->relationLoaded('outboundGroups') && $customConfig->outboundGroups->isNotEmpty()) {
             return $this->buildGroupedCustomConfig($nodes, $customConfig, $client, $subscriptionType, $includeConfigGroup);
         }
@@ -439,6 +445,10 @@ class ConnectJsonBuilder implements SubscriptionBuilder
         }
 
         $proxyOutbound['tag'] = $this->settingsProvider->proxyTag();
+        $groupConfig = $customConfig;
+        if ($customConfig?->preserve_source_json) {
+            $customConfig = null;
+        }
 
         $profile = [
             ...($customConfig?->base_settings ?? []),
@@ -464,7 +474,7 @@ class ConnectJsonBuilder implements SubscriptionBuilder
         ];
 
         return $includeConfigGroup
-            ? $this->withConfigGroup($profile, $node, $customConfig)
+            ? $this->withConfigGroup($profile, $node, $groupConfig)
             : $profile;
     }
 
@@ -545,6 +555,10 @@ class ConnectJsonBuilder implements SubscriptionBuilder
             ...$node->meta['json_profile'],
             'remarks' => (string) ($node->meta['name'] ?? $node->serverName),
         ];
+
+        if ($customConfig?->preserve_source_json) {
+            return $profile;
+        }
 
         if ($customConfig === null) {
             $profileGeodata = is_array($profile['geodata'] ?? null) ? $profile['geodata'] : null;

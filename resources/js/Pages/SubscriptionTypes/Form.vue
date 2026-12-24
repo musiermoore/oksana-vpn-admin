@@ -117,8 +117,8 @@ function staticSourceConflict(source, isFree = false) {
     return !(source.source_type === 'xray_custom_config'
         && isStaticFreeJson.value && canPublishStatic(source) && isFree);
 }
-const isProfile = (item) => item.source_type === 'xray_custom_config';
-const sourceGroups = computed(() => props.catalog.filter(isProfile).reduce((groups, source) => {
+const isSelectableSource = (item) => ['xray_custom_config', 'external_subscription'].includes(item.source_type);
+const sourceGroups = computed(() => props.catalog.filter(isSelectableSource).reduce((groups, source) => {
     (groups[source.group] ??= []).push(source);
     return groups;
 }, {}));
@@ -131,7 +131,7 @@ const availableSourceGroups = computed(() => Object.entries(sourceGroups.value).
     })),
 })));
 const sourceSelection = computed({
-    get: () => localType.value.items.filter(isProfile).map(sourceKey),
+    get: () => localType.value.items.filter(isSelectableSource).map(sourceKey),
     set: syncSourceSelection,
 });
 const enabledItems = computed(() => selectedItems.value.filter((item) => item.is_enabled !== false));
@@ -161,12 +161,12 @@ watch(() => localType.value.requires_user_token, (requiresUserToken) => {
 function syncSourceSelection(values) {
     const selectedKeys = Array.isArray(values) ? [...new Set(values)] : [];
     const selectedKeySet = new Set(selectedKeys);
-    localType.value.items = localType.value.items.filter((item) => !isProfile(item) || selectedKeySet.has(sourceKey(item)));
+    localType.value.items = localType.value.items.filter((item) => !isSelectableSource(item) || selectedKeySet.has(sourceKey(item)));
     const existing = new Set(localType.value.items.map(sourceKey));
 
     selectedKeys.forEach((key) => {
         const source = catalogByKey.value.get(key);
-        if (!source || !isProfile(source) || existing.has(key)) return;
+        if (!source || !isSelectableSource(source) || existing.has(key)) return;
 
         localType.value.items.push({
             source_type: source.source_type,
@@ -433,7 +433,7 @@ watch(previewRequest, (request, previousRequest, onCleanup) => {
         <div class="page-header">
             <div>
                 <h2>2. Наполнение подписки</h2>
-                <p>Выберите готовые конфигурации и меняйте их порядок перетаскиванием или номером позиции.</p>
+                <p>Выберите готовые конфигурации или внешние подписки и меняйте их порядок перетаскиванием или номером позиции.</p>
             </div>
         </div>
 
@@ -445,7 +445,7 @@ watch(previewRequest, (request, previousRequest, onCleanup) => {
         </label>
 
         <label class="field">
-            <span>Конфигурации в наполнении</span>
+            <span>Конфигурации и внешние подписки</span>
             <MultiSelect
                 v-model="sourceSelection"
                 :options="availableSourceGroups"
@@ -458,13 +458,13 @@ watch(previewRequest, (request, previousRequest, onCleanup) => {
                 filter
                 fluid
                 :max-selected-labels="4"
-                placeholder="Выберите одну или несколько конфигураций"
+                placeholder="Выберите источники"
             />
         </label>
         <p class="hint">Новый профиль можно подготовить в разделе <a href="/xray-custom-configs" target="_blank" rel="noopener">Конфигурации</a>.</p>
-        <p v-if="selectedItems.some(item => !isProfile(item))" class="hint">Старые источники сохранены для совместимости. Чтобы заменить такой источник, сначала создайте готовую конфигурацию, добавьте её сюда и удалите старую запись.</p>
+        <p v-if="selectedItems.some(item => !isSelectableSource(item))" class="hint">Старые источники сохранены для совместимости. Чтобы заменить такой источник, сначала создайте готовую конфигурацию, добавьте её сюда и удалите старую запись.</p>
         <p v-if="isStaticFreeJson" class="hint">Для выдачи без токена включите публичный бесплатный Xray-профиль и отметьте Free. Для прокси и локальных узлов привяжите к выбранному аккаунту отдельные VPN-ключи Free. Ключи мониторинга не выдаются.</p>
-        <p v-else-if="!localType.requires_user_token" class="hint">Для добавления новой публичной конфигурации без токена выберите тип Free и формат Xray JSON. Ранее добавленные бесплатные внешние источники остаются доступны.</p>
+        <p v-else-if="!localType.requires_user_token" class="hint">Для добавления новой публичной конфигурации без токена выберите тип Free и формат Xray JSON. Бесплатные внешние подписки можно добавлять напрямую.</p>
         <p v-if="hasStaticSourceConflict" class="form-error">Включите хотя бы один допустимый бесплатный источник и выключите несовместимые источники.</p>
         <p v-for="(message, field) in errors" v-show="field === 'items' || field.startsWith('items.')" :key="field" class="form-error">{{ message }}</p>
 
@@ -495,7 +495,7 @@ watch(previewRequest, (request, previousRequest, onCleanup) => {
                 <span class="source-copy">
                     <span class="source-copy-title">
                         <strong>{{ item.source?.name ?? item.source_type + ' #' + item.source_id }}</strong>
-                        <span v-if="!isProfile(item)" class="source-badge">Старый источник (legacy)</span>
+                        <span v-if="!isSelectableSource(item)" class="source-badge">Старый источник (legacy)</span>
                         <span
                             v-if="item.is_free || (item.source && sourceAccessBadge(item.source))"
                             class="source-badge"
@@ -532,7 +532,7 @@ watch(previewRequest, (request, previousRequest, onCleanup) => {
                     </AppButton>
                 </div>
             </div>
-            <p v-if="!selectedItems.length" class="empty-state">Выберите готовую конфигурацию выше.</p>
+            <p v-if="!selectedItems.length" class="empty-state">Выберите конфигурацию или внешнюю подписку выше.</p>
         </div>
     </section>
 

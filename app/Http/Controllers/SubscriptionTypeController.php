@@ -165,7 +165,6 @@ final class SubscriptionTypeController extends Controller
             ->orderBy('id')
             ->get();
         $externalSubscriptions = VlessExternalSubscription::query()
-            ->whereIn('id', $legacySourceIds(SubscriptionTypeItem::SOURCE_EXTERNAL_SUBSCRIPTION))
             ->ordered()
             ->get(['id', 'name', 'is_active', 'is_ready', 'is_free']);
         $customConfigs = XrayCustomConfig::query()

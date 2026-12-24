@@ -22,18 +22,21 @@ final class SubscriptionTypePreviewTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_admin_catalog_offers_ready_profiles_and_preserves_only_existing_legacy_sources(): void
+    public function test_admin_catalog_offers_external_subscriptions_and_profiles_without_adding_unselected_sources(): void
     {
         User::factory()->create(['is_health_check_user' => true, 'is_active' => true]);
         $existing = $this->createSource('Existing source', true);
         $newRawSource = $this->createSource('Not assigned raw source', true);
         $profile = $this->createCustomConfig($newRawSource, true);
+        Server::query()->create(['name' => 'Unselected server', 'code' => 'RAW', 'ip' => '192.0.2.2', 'is_active' => true, 'type' => Server::TYPE_VLESS]);
         $this->actingAs($this->createUser(isAdmin: true));
 
         $this->get(route('subscription-types.create'))->assertOk()
             ->assertInertia(fn (Assert $page) => $page->component('SubscriptionTypes/Create')
-                ->has('catalog', 1)->where('catalog.0.source_type', 'xray_custom_config')
-                ->where('catalog.0.source_id', $profile->id));
+                ->has('catalog', 3)->where('catalog.0.source_type', 'external_subscription')
+                ->where('catalog.0.source_id', $existing->id)
+                ->where('catalog.1.source_type', 'external_subscription')->where('catalog.1.source_id', $newRawSource->id)
+                ->where('catalog.2.source_type', 'xray_custom_config')->where('catalog.2.source_id', $profile->id));
 
         $payload = $this->typePayload([$this->sourceItem($existing, 0)]);
         $this->post(route('subscription-types.store'), $payload)->assertRedirect()->assertSessionHasNoErrors();
@@ -41,9 +44,17 @@ final class SubscriptionTypePreviewTest extends TestCase
         $this->get(route('subscription-types.edit', $type))->assertOk()
             ->assertInertia(fn (Assert $page) => $page->component('SubscriptionTypes/Edit')
                 ->has('type.items', 1)->where('type.items.0.source_id', $existing->id)
-                ->has('catalog', 2)->where('catalog.0.source_type', 'external_subscription')
+                ->has('catalog', 3)->where('catalog.0.source_type', 'external_subscription')
                 ->where('catalog.0.source_id', $existing->id)
-                ->where('catalog.1.source_type', 'xray_custom_config')->where('catalog.1.source_id', $profile->id));
+                ->where('catalog.1.source_id', $newRawSource->id)
+                ->where('catalog.2.source_type', 'xray_custom_config')->where('catalog.2.source_id', $profile->id));
+        $this->getJson(route('subscription-types.show', $type->slug))->assertOk()
+            ->assertJsonCount(1)->assertJsonPath('0.remarks', 'Existing source');
+        $payload['items'][] = $this->sourceItem($newRawSource, 1);
+        $this->put(route('subscription-types.update', $type), $payload)->assertRedirect()->assertSessionHasNoErrors();
+        $this->getJson(route('subscription-types.show', $type->slug))->assertOk()
+            ->assertJsonCount(2)->assertJsonPath('1.remarks', 'Not assigned raw source');
+        $payload['items'] = [$payload['items'][0]];
 
         $payload['requires_user_token'] = true;
         $payload['items'][0]['is_enabled'] = false;
@@ -59,9 +70,10 @@ final class SubscriptionTypePreviewTest extends TestCase
         $payload['items'] = [$payload['items'][1]];
         $this->put(route('subscription-types.update', $type), $payload)->assertRedirect()->assertSessionHasNoErrors();
         $this->get(route('subscription-types.edit', $type))->assertOk()
-            ->assertInertia(fn (Assert $page) => $page->has('type.items', 1)->has('catalog', 1)
+            ->assertInertia(fn (Assert $page) => $page->has('type.items', 1)->has('catalog', 3)
                 ->where('type.items.0.source_type', 'xray_custom_config')
-                ->where('catalog.0.source_id', $profile->id));
+                ->where('catalog.1.source_id', $newRawSource->id)
+                ->where('catalog.2.source_id', $profile->id));
     }
 
     public function test_preview_uses_draft_order_and_client_metadata_with_the_exact_json_output(): void

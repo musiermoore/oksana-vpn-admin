@@ -3,6 +3,11 @@ import { computed } from 'vue';
 import {
     faBars,
     faArrowDown,
+    faArrowUp,
+    faArrowsRotate,
+    faPenToSquare,
+    faGlobe,
+    faRightLeft,
     faArrowUpRightFromSquare,
     faBolt,
     faBug,
@@ -65,6 +70,11 @@ const iconDefinition = computed(() => {
     const icons = {
         activity: faWaveSquare,
         arrowDown: faArrowDown,
+        arrowUp: faArrowUp,
+        refresh: faArrowsRotate,
+        edit: faPenToSquare,
+        globe: faGlobe,
+        swap: faRightLeft,
         arrowUpRight: faArrowUpRightFromSquare,
         arrowRight: faArrowRight,
         bars: faBars,

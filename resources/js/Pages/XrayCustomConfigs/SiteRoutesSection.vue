@@ -1,4 +1,5 @@
 <script setup>
+import NetworkActionButton from './NetworkActionButton.vue';
 import { computed, ref } from 'vue';
 import Dialog from 'primevue/dialog';
 import JsonSectionEditor from '../../Shared/JsonSectionEditor.vue';
@@ -109,8 +110,8 @@ const summarize = (rule) => {
         <div class="site-routes">
             <div class="route-toolbar">
                 <SiteRoutingSelect v-model="selectedId" :options="available" placeholder="Выбрать существующий маршрут" />
-                <AppButton variant="secondary" type="button" :disabled="!selectedId" @click="attach(selectedId)">Подключить</AppButton>
-                <AppButton variant="secondary" type="button" @click="openEditor()">+ Создать маршрут</AppButton>
+                <NetworkActionButton variant="secondary" icon="link" label="Подключить выбранный маршрут" :disabled="!selectedId" @click="attach(selectedId)" />
+                <NetworkActionButton variant="secondary" icon="plus" label="Создать маршрут" @click="openEditor()" />
             </div>
             <p v-if="!selected.length" class="route-muted">Маршруты сайтов пока не подключены.</p>
             <article v-for="(routing, index) in selected" :key="routing.id" class="site-route"
@@ -123,14 +124,11 @@ const summarize = (rule) => {
                         <small class="route-muted">{{ routing.is_active ? 'Включён' : 'Отключён' }}</small>
                     </div>
                     <div class="route-actions">
-                        <AppButton variant="secondary" type="button" :disabled="index === 0" title="Выше"
-                            aria-label="Переместить выше" @click="move(index, index - 1)">↑</AppButton>
-                        <AppButton variant="secondary" type="button" :disabled="index === selected.length - 1" title="Ниже"
-                            aria-label="Переместить ниже" @click="move(index, index + 1)">↓</AppButton>
-                        <AppButton variant="secondary" type="button" @click="openEditor(routing)">Изменить</AppButton>
-                        <AppButton v-if="available.length && replacingId !== routing.id" variant="secondary" type="button"
-                            @click="startReplacement(routing.id)">Заменить</AppButton>
-                        <AppButton variant="secondary" type="button" @click="detach(routing.id)">Отвязать</AppButton>
+                        <NetworkActionButton variant="secondary" icon="arrowUp" label="Переместить выше" :disabled="index === 0" @click="move(index, index - 1)" />
+                        <NetworkActionButton variant="secondary" icon="arrowDown" label="Переместить ниже" :disabled="index === selected.length - 1" @click="move(index, index + 1)" />
+                        <NetworkActionButton variant="secondary" icon="edit" label="Изменить маршрут" @click="openEditor(routing)" />
+                        <NetworkActionButton v-if="available.length && replacingId !== routing.id" variant="secondary" icon="swap" label="Заменить маршрут" @click="startReplacement(routing.id)" />
+                        <NetworkActionButton variant="secondary" icon="close" label="Отвязать маршрут" @click="detach(routing.id)" />
                     </div>
                 </div>
                 <div v-if="replacingId === routing.id" class="route-toolbar site-route__replacement">

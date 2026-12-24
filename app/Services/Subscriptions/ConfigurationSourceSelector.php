@@ -14,17 +14,45 @@ final class ConfigurationSourceSelector
      */
     public function select(array $nodes, XrayCustomConfig $config): array
     {
-        $selected = array_values(array_filter($nodes, fn (NormalizedNode $node): bool => match ($config->configuration_type) {
-            'inbound' => ! isset($node->meta['proxy_id']) && $this->matches($node, 'xray_inbound_id', $config->xray_inbound_ids),
-            'proxy' => $this->matches($node, 'proxy_id', $config->proxy_ids),
-            'external_subscription' => $this->matches($node, 'external_subscription_id', $config->external_subscription_ids),
-            default => $this->matches($node, 'xray_inbound_id', $config->xray_inbound_ids)
-                || $this->matches($node, 'proxy_id', $config->proxy_ids)
-                || $this->matches($node, 'external_subscription_id', $config->external_subscription_ids)
-                || $this->matches($node, 'external_subscription_config_id', $config->external_subscription_config_ids),
-        }));
+        [$inbounds, $configs, $subscriptions, $proxies] = match ($config->configuration_type) {
+            'inbound' => [$config->xray_inbound_ids, [], [], []],
+            'proxy' => [[], [], [], $config->proxy_ids],
+            'external_subscription' => [[], [], $config->external_subscription_ids, []],
+            default => [$config->xray_inbound_ids, $config->external_subscription_config_ids,
+                $config->external_subscription_ids, $config->proxy_ids],
+        };
 
-        return $this->filterProtocols($selected, $config);
+        return $this->filterProtocols(self::selectTargets($nodes, $inbounds, $configs, $subscriptions, $proxies), $config);
+    }
+
+    /**
+     * Source identity is distinct from the relationship to the underlying inbound.
+     * A proxy node retains its inbound metadata for routing, but is selected only by proxy ID.
+     *
+     * @param list<NormalizedNode> $nodes
+     * @return list<NormalizedNode>
+     */
+    public static function selectTargets(
+        array $nodes,
+        ?array $inboundIds,
+        ?array $externalIds,
+        ?array $subscriptionIds,
+        ?array $proxyIds,
+    ): array {
+        $inbounds = array_map('intval', $inboundIds ?? []);
+        $external = array_map('intval', $externalIds ?? []);
+        $subscriptions = array_map('intval', $subscriptionIds ?? []);
+        $proxies = array_map('intval', $proxyIds ?? []);
+
+        return array_values(array_filter($nodes, static function (NormalizedNode $node) use ($inbounds, $external, $subscriptions, $proxies): bool {
+            if (isset($node->meta['proxy_id'])) {
+                return self::matches($node, 'proxy_id', $proxies);
+            }
+
+            return self::matches($node, 'xray_inbound_id', $inbounds)
+                || self::matches($node, 'external_subscription_id', $subscriptions)
+                || self::matches($node, 'external_subscription_config_id', $external);
+        }));
     }
 
     /** @param list<NormalizedNode> $nodes
@@ -69,8 +97,8 @@ final class ConfigurationSourceSelector
         );
     }
 
-    private function matches(NormalizedNode $node, string $key, ?array $ids): bool
+    private static function matches(NormalizedNode $node, string $key, array $ids): bool
     {
-        return isset($node->meta[$key]) && in_array((int) $node->meta[$key], array_map('intval', $ids ?? []), true);
+        return isset($node->meta[$key]) && in_array((int) $node->meta[$key], $ids, true);
     }
 }

@@ -37,8 +37,8 @@ const form = useForm({
     geodata_source: props.subscription?.geodata_source ?? 'source',
     group_id: props.subscription?.group_id ?? '',
     include_in_main_subscription: props.subscription?.include_in_main_subscription ?? false,
-    include_in_whitelist: props.subscription?.include_in_whitelist ?? !props.embedded,
-    include_in_connect_v2: props.subscription?.include_in_connect_v2 ?? !props.embedded,
+    include_in_whitelist: props.subscription?.include_in_whitelist ?? false,
+    include_in_connect_v2: props.subscription?.include_in_connect_v2 ?? false,
     is_free: props.subscription?.is_free ?? false,
     is_active: props.subscription?.is_active ?? true,
     is_ready: props.subscription?.is_ready ?? true,
@@ -162,17 +162,17 @@ const loadPreview = async () => {
             </label>
 
             <label class="field">
-                <span>Включить в основную подписку</span>
+                <span>Старая выдача: основная подписка<AppHelpTip text="Для новых источников оставьте выключенным и добавьте готовую конфигурацию в подписку." /></span>
                 <AppCheckbox v-model="form.include_in_main_subscription" />
             </label>
 
             <label class="field">
-                <span>Включить в подписку белых списков</span>
+                <span>Старая выдача: белые списки<AppHelpTip text="Для новых источников оставьте выключенным и добавьте готовую конфигурацию в подписку." /></span>
                 <AppCheckbox v-model="form.include_in_whitelist" />
             </label>
 
             <label class="field">
-                <span>Отображать в новой подписке</span>
+                <span>Старая выдача: JSON-подписка<AppHelpTip text="Для новых источников оставьте выключенным и добавьте готовую конфигурацию в подписку." /></span>
                 <AppCheckbox v-model="form.include_in_connect_v2" />
             </label>
 

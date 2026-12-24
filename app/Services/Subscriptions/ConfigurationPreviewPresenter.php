@@ -23,6 +23,7 @@ final class ConfigurationPreviewPresenter
             'content' => $content,
             'profiles' => $profiles,
             'protocols' => collect($profiles)->pluck('protocols')->flatten()->unique()->values()->all(),
+            'connection_labels' => collect($profiles)->pluck('connection_labels')->flatten()->unique()->values()->all(),
             'warnings' => $result->warnings,
         ];
     }
@@ -37,6 +38,7 @@ final class ConfigurationPreviewPresenter
                 'name' => rawurldecode(explode('#', $uri, 2)[1] ?? $config->name),
                 'category' => $category,
                 'subtitle' => $config->subtitle,
+                'connection_labels' => ConfigurationConnectionLabels::forUri($uri),
                 'protocols' => [ConfigurationProtocol::normalize($parser->detectProtocol($uri) === 'unknown'
                     ? (string) strstr($uri, '://', true) : $parser->detectProtocol($uri))],
             ],
@@ -50,6 +52,7 @@ final class ConfigurationPreviewPresenter
             'category' => data_get($profile, 'group.name'),
             'subtitle' => $profile['subtitle'] ?? null,
             'protocols' => ConfigurationProtocol::forJsonProfile($profile),
+            'connection_labels' => ConfigurationConnectionLabels::forJsonProfile($profile),
         ])->all();
     }
 }

@@ -26,7 +26,7 @@ final class ConfigurationEditorTargets
                 'xray_inbounds' => $server->xrayInbounds->map(fn (XrayInbound $inbound): array => $this->inbound($inbound, $server))->values()->all(),
             ])->values()->all(),
             'external_subscriptions' => VlessExternalSubscription::query()
-                ->with('configs:id,vless_external_subscription_id,name,protocol,json')
+                ->with('configs:id,vless_external_subscription_id,name,protocol,url,json')
                 ->ordered()->get(['id', 'name', 'is_active', 'is_ready'])
                 ->map(fn (VlessExternalSubscription $source): array => $this->external($source))->all(),
             'proxies' => Proxy::query()
@@ -45,6 +45,7 @@ final class ConfigurationEditorTargets
             'external_id' => $inbound->external_id,
             'protocol' => $protocol,
             'protocols' => array_values(array_filter([$protocol])),
+            'connection_labels' => ConfigurationConnectionLabels::forInbound($inbound),
             'remark' => (string) data_get($inbound->params, 'remark', ''),
             'active' => $inbound->is_active && $server->is_active,
         ];
@@ -64,6 +65,7 @@ final class ConfigurationEditorTargets
             'server' => $proxy->server ? ['id' => $proxy->server->id, 'name' => $proxy->server->name] : null,
             'is_ready' => $proxy->is_ready,
             'protocols' => $protocols,
+            'connection_labels' => ConfigurationConnectionLabels::forInbounds($inbounds),
         ];
     }
 
@@ -76,6 +78,7 @@ final class ConfigurationEditorTargets
                 ? ConfigurationProtocol::forJsonProfile($config->json)
                 : array_values(array_filter([ConfigurationProtocol::normalize((string) $config->protocol)])),
             'uri_protocols' => array_values(array_filter([ConfigurationProtocol::normalize((string) $config->protocol)])),
+            ...ConfigurationConnectionLabels::forExternalConfig($config),
         ])->values();
 
         return [
@@ -85,6 +88,8 @@ final class ConfigurationEditorTargets
             'configs' => $configs->all(),
             'protocols' => $configs->pluck('protocols')->flatten()->unique()->values()->all(),
             'uri_protocols' => $configs->pluck('uri_protocols')->flatten()->unique()->values()->all(),
+            'connection_labels' => $configs->pluck('connection_labels')->flatten()->unique()->values()->all(),
+            'uri_connection_labels' => $configs->pluck('uri_connection_labels')->flatten()->unique()->values()->all(),
         ];
     }
 }

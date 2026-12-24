@@ -109,7 +109,7 @@ class ConnectJsonBuilder implements SubscriptionBuilder
             return $this->buildGroupedCustomConfig($nodes, $customConfig, $client, $subscriptionType, $includeConfigGroup, $groups, $autoGroup);
         }
 
-        $nodes = $this->filterNodesForTargets(
+        $nodes = ConfigurationSourceSelector::selectTargets(
             $nodes,
             $customConfig->xray_inbound_ids,
             $customConfig->external_subscription_config_ids,
@@ -221,7 +221,7 @@ class ConnectJsonBuilder implements SubscriptionBuilder
         $outbounds = [];
 
         foreach ($groups as $group) {
-            $groupNodes = $this->filterNodesForTargets(
+            $groupNodes = ConfigurationSourceSelector::selectTargets(
                 $nodes,
                 $group->xray_inbound_ids,
                 $group->external_subscription_config_ids,
@@ -282,7 +282,7 @@ class ConnectJsonBuilder implements SubscriptionBuilder
         $groupedNodes = [];
 
         foreach ($groups as $group) {
-            foreach ($this->filterNodesForTargets(
+            foreach (ConfigurationSourceSelector::selectTargets(
                 $nodes,
                 $group->xray_inbound_ids,
                 $group->external_subscription_config_ids,
@@ -424,33 +424,6 @@ class ConnectJsonBuilder implements SubscriptionBuilder
         }
 
         $profile['geodata'] = $geodata;
-    }
-
-    /** @return array<int, NormalizedNode> */
-    private function filterNodesForTargets(
-        array $nodes,
-        ?array $inboundIds,
-        ?array $externalIds,
-        ?array $subscriptionIds,
-        ?array $proxyIds,
-    ): array
-    {
-        $inboundIds = array_map('intval', $inboundIds ?? []);
-        $externalIds = array_map('intval', $externalIds ?? []);
-        $subscriptionIds = array_map('intval', $subscriptionIds ?? []);
-        $proxyIds = array_map('intval', $proxyIds ?? []);
-
-        return array_values(array_filter($nodes, function (NormalizedNode $node) use ($inboundIds, $externalIds, $subscriptionIds, $proxyIds): bool {
-            $inbound = isset($node->meta['xray_inbound_id']) ? (int) $node->meta['xray_inbound_id'] : null;
-            $external = isset($node->meta['external_subscription_config_id']) ? (int) $node->meta['external_subscription_config_id'] : null;
-            $subscription = isset($node->meta['external_subscription_id']) ? (int) $node->meta['external_subscription_id'] : null;
-            $proxy = isset($node->meta['proxy_id']) ? (int) $node->meta['proxy_id'] : null;
-
-            return ($inbound !== null && in_array($inbound, $inboundIds, true))
-                || ($external !== null && in_array($external, $externalIds, true))
-                || ($subscription !== null && in_array($subscription, $subscriptionIds, true))
-                || ($proxy !== null && in_array($proxy, $proxyIds, true));
-        }));
     }
 
     /** @return array<string, mixed>|null */

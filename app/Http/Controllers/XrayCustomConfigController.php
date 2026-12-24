@@ -13,7 +13,6 @@ use App\Http\Requests\XrayCustomConfig\StoreXrayDnsSettingsRequest;
 use App\Http\Requests\XrayCustomConfig\UpdateXrayCustomConfigRequest;
 use App\Models\ConfigGroup;
 use App\Models\User;
-use App\Models\VlessExternalSubscriptionConfig;
 use App\Models\XrayCustomConfig;
 use App\Models\XrayCustomConfigGeodata;
 use App\Models\XrayCustomConfigOutboundGroup;
@@ -41,14 +40,11 @@ class XrayCustomConfigController extends Controller
         private readonly SubscriptionTypeRepository $subscriptionTypes,
     ) {}
 
-    public function index(ConfigurationCatalog $catalog): \Inertia\Response
+    public function index(): \Inertia\Response
     {
         return $this->inertia('XrayCustomConfigs/Index', [
             'create_page_url' => route('xray-custom-configs.create'),
-            'sources' => $catalog->sources(),
             'tools' => [
-                ['name' => 'Управление прокси', 'url' => route('proxies.index')],
-                ['name' => 'Управление внешними подписками', 'url' => route('vless-external-subscriptions.index')],
                 ['name' => 'Маршрутизация', 'url' => route('xray-routings.index')],
                 ['name' => 'Геоданные', 'url' => route('xray-geodata.index')],
                 ['name' => 'Общие настройки JSON', 'url' => route('xray-global-config.edit')],
@@ -386,8 +382,7 @@ class XrayCustomConfigController extends Controller
                 : [],
             'xray_inbound_ids' => $config->xray_inbound_ids ?? [],
             'external_subscription_config_ids' => $config->external_subscription_config_ids ?? [],
-            'external_subscription_ids' => $config->external_subscription_ids
-                ?? $this->subscriptionIdsForConfigIds($config->external_subscription_config_ids ?? []),
+            'external_subscription_ids' => $config->external_subscription_ids ?? [],
             'proxy_ids' => $config->proxy_ids ?? [],
             'site_routing_ids' => $config->relationLoaded('siteRoutings') ? $config->siteRoutings->modelKeys() : [],
             'base_settings' => $config->base_settings ?? [],
@@ -399,8 +394,7 @@ class XrayCustomConfigController extends Controller
                     'fallback_group_tag' => $group->fallbackGroup?->tag,
                     'xray_inbound_ids' => $group->xray_inbound_ids ?? [],
                     'external_subscription_config_ids' => $group->external_subscription_config_ids ?? [],
-                    'external_subscription_ids' => $group->external_subscription_ids
-                        ?? $this->subscriptionIdsForConfigIds($group->external_subscription_config_ids ?? []),
+                    'external_subscription_ids' => $group->external_subscription_ids ?? [],
                     'proxy_ids' => $group->proxy_ids ?? [],
                     'strategy_settings' => $group->strategy_settings ?? [],
                     'sort_order' => $group->sort_order,
@@ -617,19 +611,4 @@ class XrayCustomConfigController extends Controller
         $config->setRelation('outboundGroups', collect($groups)->sortBy('sort_order')->values());
     }
 
-    /** @param array<int, int|string> $configIds */
-    private function subscriptionIdsForConfigIds(array $configIds): array
-    {
-        if ($configIds === []) {
-            return [];
-        }
-
-        return VlessExternalSubscriptionConfig::query()
-            ->whereIn('id', array_map('intval', $configIds))
-            ->pluck('vless_external_subscription_id')
-            ->map(static fn (mixed $id): int => (int) $id)
-            ->unique()
-            ->values()
-            ->all();
-    }
 }

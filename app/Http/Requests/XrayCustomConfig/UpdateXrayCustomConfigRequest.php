@@ -151,8 +151,8 @@ class UpdateXrayCustomConfigRequest extends DataFormRequest
         $type = $this->input('configuration_type', $config?->configuration_type ?? 'custom');
         $format = $this->input('output_format', $config?->output_format ?? 'json');
         $preserve = $this->boolean('preserve_source_json', (bool) ($config?->preserve_source_json ?? false));
-        if ($config && $config->configuration_type !== $type) {
-            $validator->errors()->add('configuration_type', 'Тип существующего профиля нельзя менять. Создайте новый профиль.');
+        if ($config && $config->include_in_legacy && $config->configuration_type !== $type) {
+            $validator->errors()->add('configuration_type', 'Профиль используется в старой выдаче. Его внутренний тип должен остаться прежним.');
         }
 
         $this->validateSources($validator, $type);

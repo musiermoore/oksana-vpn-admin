@@ -24,7 +24,7 @@ final class UnifiedConfigurationTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_catalog_and_inbound_settings_use_only_existing_local_sources(): void
+    public function test_catalog_contains_only_profiles_and_inbound_settings_use_existing_local_sources(): void
     {
         $admin = User::factory()->create(['is_admin' => true]);
         $server = Server::query()->create(['name' => 'Fixture server', 'code' => 'TEST', 'ip' => '192.0.2.1', 'type' => Server::TYPE_VLESS]);
@@ -33,10 +33,18 @@ final class UnifiedConfigurationTest extends TestCase
             'params' => ['protocol' => 'vless', 'remark' => 'Fixture inbound', 'port' => 443],
         ]);
         $external = $this->source('Feed');
+        $profile = XrayCustomConfig::query()->create([
+            'name' => 'Ready profile', 'slug' => 'ready-profile', 'configuration_type' => 'external_subscription',
+            'external_subscription_ids' => [$external->id], 'output_format' => 'uri', 'is_active' => true,
+        ]);
         $this->actingAs($admin)->get(route('xray-custom-configs.index'))->assertOk()
             ->assertInertia(fn (Assert $page) => $page->component('XrayCustomConfigs/Index')
-                ->where('sources.0.type', 'inbound')->where('sources.0.id', $inbound->id)
-                ->where('sources.1.type', 'external_subscription')->where('sources.1.id', $external->id));
+                ->missing('sources')->has('configs', 1)->where('configs.0.id', $profile->id)
+                ->where('app.navigation.1.items.0.label', 'Серверы')
+                ->where('app.navigation.1.items.1.href', route('proxies.index'))
+                ->where('app.navigation.1.items.2.href', route('vless-external-subscriptions.index'))
+                ->where('app.navigation.1.items.3.href', route('xray-custom-configs.index'))
+                ->where('app.navigation.1.items.4.href', route('subscription-types.index')));
         $this->get(route('xray-custom-configs.create', ['type' => 'inbound', 'source' => $inbound->id]))->assertOk()
             ->assertInertia(fn (Assert $page) => $page->where('config.configuration_type', 'inbound')
                 ->where('config.xray_inbound_ids', [$inbound->id])

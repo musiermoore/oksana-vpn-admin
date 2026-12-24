@@ -15,11 +15,54 @@ use App\Models\VlessExternalSubscription;
 use App\Models\XrayCustomConfig;
 use App\Services\Crud\VlessConfigCrudService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
 final class SubscriptionTypePreviewTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_admin_catalog_offers_ready_profiles_and_preserves_only_existing_legacy_sources(): void
+    {
+        User::factory()->create(['is_health_check_user' => true, 'is_active' => true]);
+        $existing = $this->createSource('Existing source', true);
+        $newRawSource = $this->createSource('Not assigned raw source', true);
+        $profile = $this->createCustomConfig($newRawSource, true);
+        $this->actingAs($this->createUser(isAdmin: true));
+
+        $this->get(route('subscription-types.create'))->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->component('SubscriptionTypes/Create')
+                ->has('catalog', 1)->where('catalog.0.source_type', 'xray_custom_config')
+                ->where('catalog.0.source_id', $profile->id));
+
+        $payload = $this->typePayload([$this->sourceItem($existing, 0)]);
+        $this->post(route('subscription-types.store'), $payload)->assertRedirect()->assertSessionHasNoErrors();
+        $type = SubscriptionType::query()->where('slug', $payload['slug'])->sole();
+        $this->get(route('subscription-types.edit', $type))->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->component('SubscriptionTypes/Edit')
+                ->has('type.items', 1)->where('type.items.0.source_id', $existing->id)
+                ->has('catalog', 2)->where('catalog.0.source_type', 'external_subscription')
+                ->where('catalog.0.source_id', $existing->id)
+                ->where('catalog.1.source_type', 'xray_custom_config')->where('catalog.1.source_id', $profile->id));
+
+        $payload['requires_user_token'] = true;
+        $payload['items'][0]['is_enabled'] = false;
+        $payload['items'][0]['is_free'] = true;
+        $payload['items'][] = ['source_type' => 'xray_custom_config', 'source_id' => $profile->id, 'sort_order' => 1];
+        $this->put(route('subscription-types.update', $type), $payload)->assertRedirect()->assertSessionHasNoErrors();
+        $this->get(route('subscription-types.edit', $type))->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->has('type.items', 2)
+                ->where('type.items.0.source_type', 'external_subscription')->where('type.items.0.source_id', $existing->id)
+                ->where('type.items.0.is_enabled', false)->where('type.items.0.is_free', true)
+                ->where('type.items.1.source_type', 'xray_custom_config')->where('type.items.1.source_id', $profile->id));
+
+        $payload['items'] = [$payload['items'][1]];
+        $this->put(route('subscription-types.update', $type), $payload)->assertRedirect()->assertSessionHasNoErrors();
+        $this->get(route('subscription-types.edit', $type))->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->has('type.items', 1)->has('catalog', 1)
+                ->where('type.items.0.source_type', 'xray_custom_config')
+                ->where('catalog.0.source_id', $profile->id));
+    }
 
     public function test_preview_uses_draft_order_and_client_metadata_with_the_exact_json_output(): void
     {

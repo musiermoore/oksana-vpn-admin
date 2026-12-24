@@ -9,6 +9,7 @@ use App\Http\Requests\Subscription\SaveSubscriptionTypeRequest;
 use App\Models\Proxy;
 use App\Models\Server;
 use App\Models\SubscriptionType;
+use App\Models\SubscriptionTypeItem;
 use App\Models\User;
 use App\Models\VlessExternalSubscription;
 use App\Models\XrayCustomConfig;
@@ -56,7 +57,7 @@ final class SubscriptionTypeController extends Controller
     {
         return $this->inertia('SubscriptionTypes/Edit', [
             'type' => $this->typeData($subscriptionType->load('items')),
-            'catalog' => $this->sourceCatalog($staticFreeXray),
+            'catalog' => $this->sourceCatalog($staticFreeXray, $subscriptionType),
             'free_source_accounts' => $this->freeSourceAccounts(),
         ]);
     }
@@ -148,19 +149,23 @@ final class SubscriptionTypeController extends Controller
     }
 
     /** @return array<int, array<string, mixed>> */
-    private function sourceCatalog(StaticFreeXrayProfiles $staticFreeXray): array
+    private function sourceCatalog(StaticFreeXrayProfiles $staticFreeXray, ?SubscriptionType $type = null): array
     {
+        $legacySourceIds = static fn (string $sourceType): array => $type?->items
+            ->where('source_type', $sourceType)->pluck('source_id')->all() ?? [];
         $servers = Server::query()
+            ->whereIn('id', $legacySourceIds(SubscriptionTypeItem::SOURCE_SERVER))
             ->ordered()
             ->get(['id', 'name', 'code', 'is_active']);
         $proxies = Proxy::query()
-            ->whereNotNull('server_id')
+            ->whereIn('id', $legacySourceIds(SubscriptionTypeItem::SOURCE_PROXY))
             ->with('server:id,name')
             ->orderBy('server_id')
             ->orderBy('sort_order')
             ->orderBy('id')
             ->get();
         $externalSubscriptions = VlessExternalSubscription::query()
+            ->whereIn('id', $legacySourceIds(SubscriptionTypeItem::SOURCE_EXTERNAL_SUBSCRIPTION))
             ->ordered()
             ->get(['id', 'name', 'is_active', 'is_ready', 'is_free']);
         $customConfigs = XrayCustomConfig::query()

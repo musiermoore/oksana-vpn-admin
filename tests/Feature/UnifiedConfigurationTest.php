@@ -39,7 +39,11 @@ final class UnifiedConfigurationTest extends TestCase
                 ->where('sources.1.type', 'external_subscription')->where('sources.1.id', $external->id));
         $this->get(route('xray-custom-configs.create', ['type' => 'inbound', 'source' => $inbound->id]))->assertOk()
             ->assertInertia(fn (Assert $page) => $page->where('config.configuration_type', 'inbound')
-                ->where('config.xray_inbound_ids', [$inbound->id]));
+                ->where('config.xray_inbound_ids', [$inbound->id])
+                ->where('targets.servers.0.xray_inbounds.0.protocols', ['vless'])
+                ->where('targets.external_subscriptions.0.configs.0.protocols', ['vless'])
+                ->missing('targets.external_subscriptions.0.configs.0.url')
+                ->missing('targets.external_subscriptions.0.configs.0.json'));
         $this->get(route('inbound-settings.edit', $inbound))->assertOk()
             ->assertInertia(fn (Assert $page) => $page->where('inbound.protocol', 'vless')->where('inbound.external_id', 42));
         $originalParams = $inbound->fresh()->params;
@@ -66,7 +70,10 @@ final class UnifiedConfigurationTest extends TestCase
         $this->postJson(route('xray-custom-configs.store'), [...$body, 'base_settings_json' => '{"routing":{"domainStrategy":"AsIs"}}'])
             ->assertUnprocessable()->assertJsonValidationErrors('output_format');
         $this->postJson(route('xray-custom-configs.preview-draft'), $body)->assertOk()
-            ->assertJsonPath('format', 'uri')->assertJsonPath('content', fn ($value) => str_contains($value, '@example.test:443'));
+            ->assertJsonPath('format', 'uri')->assertJsonPath('content', fn ($value) => str_contains($value, '@example.test:443'))
+            ->assertJsonPath('protocols', ['vless'])
+            ->assertJsonPath('profiles.0.protocols', ['vless'])->assertJsonCount(1, 'profiles')
+            ->assertJsonMissingPath('profiles.0.uri');
         $this->post(route('xray-custom-configs.store'), $body)->assertRedirect()->assertSessionHasNoErrors();
         $profile = XrayCustomConfig::query()->where('slug', 'typed-feed')->sole();
         $this->assertSame('uri', $profile->output_format);
@@ -131,7 +138,8 @@ final class UnifiedConfigurationTest extends TestCase
         ]);
         $payload = [...$this->configurationPayload($source), 'output_format' => 'json', 'site_routing_ids' => [$routing->id]];
         $this->actingAs($admin)->postJson(route('xray-custom-configs.preview-draft'), $payload)
-            ->assertOk()->assertJsonPath('content.0.routing.rules.0.domain', ['domain:fixture.test']);
+            ->assertOk()->assertJsonPath('content.0.routing.rules.0.domain', ['domain:fixture.test'])
+            ->assertJsonPath('protocols', ['vless'])->assertJsonPath('profiles.0.protocols', ['vless']);
         $this->post(route('xray-custom-configs.store'), $payload)->assertRedirect()->assertSessionHasNoErrors();
         $profile = XrayCustomConfig::query()->where('slug', 'typed-feed')->sole();
         $this->assertSame([$routing->id], $profile->siteRoutings()->pluck('xray_routings.id')->all());

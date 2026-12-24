@@ -9,6 +9,8 @@ use App\Enums\XrayBalancerStrategy;
 use App\Http\Requests\DataFormRequest;
 use App\Models\SubscriptionTypeItem;
 use App\Models\XrayCustomConfig;
+use App\Models\XrayRouting;
+use App\Services\Subscriptions\ConfigurationProtocol;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
@@ -31,6 +33,12 @@ class UpdateXrayCustomConfigRequest extends DataFormRequest
             if (is_array($ids)) {
                 $filteredIds[$field] = $this->removeMissingIds($ids, $table);
             }
+        }
+
+        $protocols = $this->input('protocols');
+        if (is_array($protocols)) {
+            $filteredIds['protocols'] = array_map(fn ($value) => is_string($value)
+                ? ConfigurationProtocol::normalize($value) : $value, $protocols);
         }
 
         $this->merge($filteredIds);
@@ -73,6 +81,9 @@ class UpdateXrayCustomConfigRequest extends DataFormRequest
             'configuration_type' => ['sometimes', Rule::in(XrayCustomConfig::TYPES)],
             'output_format' => ['sometimes', Rule::in(XrayCustomConfig::FORMATS)],
             'preserve_source_json' => ['sometimes', 'boolean'],
+            'protocols' => ['sometimes', 'array', 'max:32'],
+            'protocols.*' => ['required', 'string', 'distinct', 'regex:/^[a-z0-9][a-z0-9_-]{0,31}$/'],
+            'external_mode' => ['sometimes', Rule::in(XrayCustomConfig::EXTERNAL_MODES)],
             'name' => ['required', 'string', 'max:255'],
             'slug' => ['required', 'string', 'max:255', 'alpha_dash', Rule::unique('xray_custom_configs', 'slug')->ignore($configId)],
             'description' => ['nullable', 'string', 'max:1000'],
@@ -147,6 +158,7 @@ class UpdateXrayCustomConfigRequest extends DataFormRequest
         $this->validateSources($validator, $type);
         $this->validateOutputMode($validator, $type, $format, $preserve, $groups);
         $this->validateFormatUsage($validator, $config, $format);
+        $this->validateExternalMode($validator, $type, $format, $preserve, $groups);
     }
 
     private function validateSources(Validator $validator, string $type): void
@@ -184,6 +196,38 @@ class UpdateXrayCustomConfigRequest extends DataFormRequest
 
     }
 
+    private function externalMode(string $type, array $groups): string
+    {
+        if ($type !== 'external_subscription') {
+            return 'per_node';
+        }
+
+        return $this->input('external_mode', $groups !== [] ? 'combined'
+            : ($this->route('xrayCustomConfig')?->external_mode ?? 'per_node'));
+    }
+
+    private function validateExternalMode(Validator $validator, string $type, string $format, bool $preserve, array $groups): void
+    {
+        $mode = $this->externalMode($type, $groups);
+        if ($mode === 'combined' && ($format !== 'json' || $preserve)) {
+            $validator->errors()->add('external_mode', 'Объединение требует JSON и собственных правил.');
+        }
+
+        if ($type !== 'external_subscription' || $mode !== 'per_node') {
+            return;
+        }
+
+        if ($groups !== []) {
+            $validator->errors()->add('outbound_groups_json', 'Группы балансировки доступны только при объединении подписки.');
+        }
+        foreach (XrayRouting::query()->whereIn('id', $this->input('site_routing_ids', []))->get() as $routing) {
+            if ($routing->outbound === null && collect($routing->rules)->contains(fn ($rule) => is_array($rule) && isset($rule['balancerTag']))) {
+                $validator->errors()->add('site_routing_ids', 'Правило балансировки нельзя применить к отдельным конфигам.');
+                break;
+            }
+        }
+    }
+
     private function validateFormatUsage(Validator $validator, ?XrayCustomConfig $config, string $format): void
     {
         if ($config && $config->output_format !== $format && SubscriptionTypeItem::query()
@@ -199,6 +243,8 @@ class UpdateXrayCustomConfigRequest extends DataFormRequest
         $validated = $this->validated();
 
         return [
+            'external_mode' => $this->externalMode($validated['configuration_type'] ?? $this->route('xrayCustomConfig')?->configuration_type ?? 'custom', json_decode($validated['outbound_groups_json'], true, 512, JSON_THROW_ON_ERROR)),
+            'protocols' => array_values($validated['protocols'] ?? $this->route('xrayCustomConfig')?->protocols ?? []),
             'include_in_legacy' => $this->route('xrayCustomConfig')?->include_in_legacy ?? ! array_key_exists('configuration_type', $validated),
             'configuration_type' => $validated['configuration_type'] ?? $this->route('xrayCustomConfig')?->configuration_type ?? 'custom',
             'output_format' => $validated['output_format'] ?? $this->route('xrayCustomConfig')?->output_format ?? 'json',

@@ -1,11 +1,13 @@
 <script setup>
-import { computed, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { Head, Link, useForm } from '@inertiajs/vue3';
 import AppLayout from '../../Layouts/AppLayout.vue';
+import { submitEmbeddedSource } from '../XrayCustomConfigs/submitEmbeddedSource';
 
 defineOptions({ layout: AppLayout });
 
 const props = defineProps({
+    embedded: { type: Boolean, default: false },
     mode: String,
     submit_url: String,
     method: String,
@@ -14,6 +16,9 @@ const props = defineProps({
     inbound_options_by_server: Object,
     proxy_group_options: Array,
 });
+
+const emit = defineEmits(['created', 'cancel', 'busy']);
+const submitError = ref('');
 
 const form = useForm({
     name: props.proxy?.name ?? '',
@@ -34,8 +39,8 @@ const form = useForm({
     is_https: props.proxy?.is_https ?? true,
     is_ready: props.proxy?.is_ready ?? false,
     hide_main_node_name: props.proxy?.hide_main_node_name ?? false,
-    is_visible_in_connect: props.proxy?.is_visible_in_connect ?? true,
-    is_visible_in_connect_v2: props.proxy?.is_visible_in_connect_v2 ?? true,
+    is_visible_in_connect: props.proxy?.is_visible_in_connect ?? !props.embedded,
+    is_visible_in_connect_v2: props.proxy?.is_visible_in_connect_v2 ?? !props.embedded,
     description: props.proxy?.description ?? '',
 });
 
@@ -93,7 +98,13 @@ watch(selectedServerId, (serverId) => {
     }
 });
 
-const submit = () => props.method === 'patch' ? form.patch(props.submit_url) : form.post(props.submit_url);
+const submit = () => {
+    if (props.embedded) {
+        return submitEmbeddedSource(form, props.submit_url, emit, submitError);
+    }
+
+    return props.method === 'patch' ? form.patch(props.submit_url) : form.post(props.submit_url);
+};
 const addHost = () => form.hosts.push({
     id: null,
     host: '',
@@ -114,10 +125,10 @@ const removeHost = (index) => {
 </script>
 
 <template>
-    <Head :title="mode === 'edit' ? 'Редактирование прокси' : 'Создание прокси'" />
+    <Head v-if="!embedded" :title="mode === 'edit' ? 'Редактирование прокси' : 'Создание прокси'" />
 
-    <section class="page-card stack">
-        <div class="page-header"><div><h1>{{ mode === 'edit' ? 'Редактирование прокси' : 'Создание прокси' }}</h1></div></div>
+    <section :class="embedded ? 'stack' : 'page-card stack'">
+        <div v-if="!embedded" class="page-header"><div><h1>{{ mode === 'edit' ? 'Редактирование прокси' : 'Создание прокси' }}</h1></div></div>
 
         <form class="grid grid--two" @submit.prevent="submit">
             <label class="field"><span>Имя</span><AppInput v-model="form.name" required /></label>
@@ -162,9 +173,17 @@ const removeHost = (index) => {
                 <AppTextarea v-model="form.description"  />
             </label>
 
+            <div v-if="embedded && (submitError || Object.keys(form.errors).length)" class="field-error" role="alert" style="grid-column: 1 / -1;">
+                <p v-if="submitError">{{ submitError }}</p>
+                <ul v-if="Object.keys(form.errors).length">
+                    <li v-for="(message, field) in form.errors" :key="field">{{ message }}</li>
+                </ul>
+            </div>
+
             <div class="actions" style="grid-column: 1 / -1;">
                 <AppButton type="submit" :disabled="form.processing">Сохранить</AppButton>
-                <AppButton variant="secondary" href="/proxies">Назад</AppButton>
+                <AppButton v-if="embedded" variant="secondary" type="button" :disabled="form.processing" @click="emit('cancel')">Отмена</AppButton>
+                <AppButton v-else variant="secondary" href="/proxies">Назад</AppButton>
             </div>
         </form>
     </section>
@@ -181,5 +200,10 @@ const removeHost = (index) => {
     border: 1px solid var(--border-color, #d1d5db);
     border-radius: 12px;
     background: var(--surface-color, #fff);
+}
+@media (max-width: 720px) {
+    .host-row {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
 }
 </style>

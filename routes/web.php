@@ -48,6 +48,7 @@ use App\Http\Controllers\WireGuardController;
 use App\Http\Controllers\XrayConfigController;
 use App\Http\Controllers\XrayRoutingController;
 use App\Http\Controllers\XrayCustomConfigController;
+use App\Http\Controllers\XrayCustomConfigDeletionController;
 use App\Http\Controllers\InboundSettingsController;
 use App\Http\Controllers\XraySiteRoutingController;
 use App\Http\Controllers\XrayInboundHealthController;
@@ -201,6 +202,8 @@ Route::middleware('auth')->group(function () {
         ->name('xray-custom-configs.edit');
     Route::put('xray-custom-configs/{xrayCustomConfig}', [XrayCustomConfigController::class, 'update'])
         ->name('xray-custom-configs.update');
+    Route::delete('xray-custom-configs/{xrayCustomConfig}', [XrayCustomConfigDeletionController::class, 'destroy'])
+        ->name('xray-custom-configs.destroy');
     Route::post('xray-custom-configs/preview', [XrayCustomConfigController::class, 'previewDraft'])
         ->name('xray-custom-configs.preview-draft');
     Route::post('xray-custom-configs/{xrayCustomConfig}/preview-draft', [XrayCustomConfigController::class, 'previewDraft'])

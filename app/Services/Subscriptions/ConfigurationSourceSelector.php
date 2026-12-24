@@ -14,7 +14,7 @@ final class ConfigurationSourceSelector
      */
     public function select(array $nodes, XrayCustomConfig $config): array
     {
-        return array_values(array_filter($nodes, fn (NormalizedNode $node): bool => match ($config->configuration_type) {
+        $selected = array_values(array_filter($nodes, fn (NormalizedNode $node): bool => match ($config->configuration_type) {
             'inbound' => ! isset($node->meta['proxy_id']) && $this->matches($node, 'xray_inbound_id', $config->xray_inbound_ids),
             'proxy' => $this->matches($node, 'proxy_id', $config->proxy_ids),
             'external_subscription' => $this->matches($node, 'external_subscription_id', $config->external_subscription_ids),
@@ -23,6 +23,18 @@ final class ConfigurationSourceSelector
                 || $this->matches($node, 'external_subscription_id', $config->external_subscription_ids)
                 || $this->matches($node, 'external_subscription_config_id', $config->external_subscription_config_ids),
         }));
+
+        return $this->filterProtocols($selected, $config);
+    }
+
+    /** @param list<NormalizedNode> $nodes
+     * @return list<NormalizedNode>
+     */
+    public function filterProtocols(array $nodes, XrayCustomConfig $config): array
+    {
+        return array_values(array_filter($nodes, fn (NormalizedNode $node): bool => ConfigurationProtocol::matches(
+            ConfigurationProtocol::forNode($node, $config->output_format), $config->protocols ?? [],
+        )));
     }
 
     /** @param list<NormalizedNode> $nodes

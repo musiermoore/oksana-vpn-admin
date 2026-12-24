@@ -1,12 +1,14 @@
 <script setup>
 import { Head, Link, useForm } from '@inertiajs/vue3';
 import AppLayout from '../../Layouts/AppLayout.vue';
+import { submitEmbeddedSource } from '../XrayCustomConfigs/submitEmbeddedSource';
 import { ref } from 'vue';
 import GeodataDetails from './GeodataDetails.vue';
 
 defineOptions({ layout: AppLayout });
 
 const props = defineProps({
+    embedded: { type: Boolean, default: false },
     mode: String,
     method: String,
     submit_url: String,
@@ -17,6 +19,9 @@ const props = defineProps({
     geodata: { type: Array, default: () => [] },
     groups: { type: Array, default: () => [] },
 });
+
+const emit = defineEmits(['created', 'cancel', 'busy']);
+const submitError = ref('');
 
 const form = useForm({
     name: props.subscription?.name ?? '',
@@ -32,8 +37,8 @@ const form = useForm({
     geodata_source: props.subscription?.geodata_source ?? 'source',
     group_id: props.subscription?.group_id ?? '',
     include_in_main_subscription: props.subscription?.include_in_main_subscription ?? false,
-    include_in_whitelist: props.subscription?.include_in_whitelist ?? true,
-    include_in_connect_v2: props.subscription?.include_in_connect_v2 ?? true,
+    include_in_whitelist: props.subscription?.include_in_whitelist ?? !props.embedded,
+    include_in_connect_v2: props.subscription?.include_in_connect_v2 ?? !props.embedded,
     is_free: props.subscription?.is_free ?? false,
     is_active: props.subscription?.is_active ?? true,
     is_ready: props.subscription?.is_ready ?? true,
@@ -56,9 +61,13 @@ const geodataResourceOptions = [
 ];
 const groupOptions = [{ value: '', label: 'Без группы' }, ...props.groups.map((group) => ({ value: group.id, label: group.name }))];
 
-const submit = () => props.method === 'patch'
-    ? form.patch(props.submit_url)
-    : form.post(props.submit_url);
+const submit = () => {
+    if (props.embedded) {
+        return submitEmbeddedSource(form, props.submit_url, emit, submitError);
+    }
+
+    return props.method === 'patch' ? form.patch(props.submit_url) : form.post(props.submit_url);
+};
 
 const loadPreview = async () => {
     previewLoading.value = true;
@@ -76,10 +85,10 @@ const loadPreview = async () => {
 </script>
 
 <template>
-    <Head :title="mode === 'edit' ? 'Редактирование внешней подписки' : 'Создание внешней подписки'" />
+    <Head v-if="!embedded" :title="mode === 'edit' ? 'Редактирование внешней подписки' : 'Создание внешней подписки'" />
 
-    <section class="page-card stack">
-        <div class="page-header">
+    <section :class="embedded ? 'stack' : 'page-card stack'">
+        <div v-if="!embedded" class="page-header">
             <div>
                 <h1>{{ mode === 'edit' ? 'Редактирование внешней подписки' : 'Создание внешней подписки' }}</h1>
             </div>
@@ -187,25 +196,28 @@ const loadPreview = async () => {
                 <AppTextarea v-model="form.description"  />
             </label>
 
+            <div v-if="embedded && (submitError || Object.keys(form.errors).length)" class="field-error" role="alert" style="grid-column: 1 / -1;">
+                <p v-if="submitError">{{ submitError }}</p>
+                <ul v-if="Object.keys(form.errors).length">
+                    <li v-for="(message, field) in form.errors" :key="field">{{ message }}</li>
+                </ul>
+            </div>
+
             <div class="actions" style="grid-column: 1 / -1;">
                 <AppButton type="submit" :disabled="form.processing">Сохранить</AppButton>
                 <AppButton variant="secondary" type="button" :disabled="previewLoading" @click="loadPreview">
                     {{ previewLoading ? 'Загружаем...' : 'Получить конфиги' }}
                 </AppButton>
-                <AppButton variant="secondary" href="/vless-external-subscriptions">Назад</AppButton>
+                <AppButton v-if="embedded" variant="secondary" type="button" :disabled="form.processing" @click="emit('cancel')">Отмена</AppButton>
+                <AppButton v-else variant="secondary" href="/vless-external-subscriptions">Назад</AppButton>
             </div>
         </form>
     </section>
 
-    <div v-if="regexHelpOpen" class="regex-help-modal" @click.self="regexHelpOpen = false" @keydown.esc="regexHelpOpen = false">
-        <section class="page-card stack regex-help-modal__card" role="dialog" aria-modal="true" aria-labelledby="regex-help-title">
-            <div class="page-header">
-                <div>
-                    <h2 id="regex-help-title">Примеры регулярных выражений</h2>
-                    <p>Введите выражение без слешей вокруг. Совпадение проверяется без учёта регистра.</p>
-                </div>
-                <button type="button" class="regex-help-modal__close" aria-label="Закрыть" @click="regexHelpOpen = false">×</button>
-            </div>
+    <Dialog v-model:visible="regexHelpOpen" modal header="Примеры регулярных выражений"
+        :style="{ width: 'min(38rem, calc(100vw - 2rem))' }">
+        <section class="stack">
+            <p>Введите выражение без слешей вокруг. Совпадение проверяется без учёта регистра.</p>
 
             <div class="regex-help-modal__examples">
                 <strong>Включить</strong>
@@ -220,7 +232,7 @@ const loadPreview = async () => {
                 <AppButton variant="secondary" type="button" @click="regexHelpOpen = false">Закрыть</AppButton>
             </div>
         </section>
-    </div>
+    </Dialog>
 
     <section v-if="previewError" class="page-card stack">
         <p class="field-error">{{ previewError }}</p>
@@ -271,31 +283,6 @@ const loadPreview = async () => {
 
 .regex-pattern-field :deep(input) {
     width: 100%;
-}
-
-.regex-help-modal {
-    position: fixed;
-    inset: 0;
-    z-index: 50;
-    display: grid;
-    place-items: center;
-    padding: 1rem;
-    background: rgb(0 0 0 / 45%);
-}
-
-.regex-help-modal__card {
-    width: min(38rem, 100%);
-    max-height: 90vh;
-    overflow: auto;
-}
-
-.regex-help-modal__close {
-    border: 0;
-    background: transparent;
-    color: inherit;
-    cursor: pointer;
-    font-size: 1.75rem;
-    line-height: 1;
 }
 
 .regex-help-modal__examples {

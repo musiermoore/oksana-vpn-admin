@@ -7,13 +7,12 @@ namespace App\Http\Controllers;
 use App\DTOs\XrayCustomConfig\XrayCustomConfigData;
 use App\DTOs\Subscription\SubscriptionBuildResult;
 use App\Services\Subscriptions\ConfigurationCatalog;
+use App\Services\Subscriptions\ConfigurationEditorTargets;
+use App\Services\Subscriptions\ConfigurationPreviewPresenter;
 use App\Http\Requests\XrayCustomConfig\StoreXrayDnsSettingsRequest;
 use App\Http\Requests\XrayCustomConfig\UpdateXrayCustomConfigRequest;
 use App\Models\ConfigGroup;
-use App\Models\Proxy;
-use App\Models\Server;
 use App\Models\User;
-use App\Models\VlessExternalSubscription;
 use App\Models\VlessExternalSubscriptionConfig;
 use App\Models\XrayCustomConfig;
 use App\Models\XrayCustomConfigGeodata;
@@ -206,7 +205,7 @@ class XrayCustomConfigController extends Controller
 
         $result = $service->build($user, $xrayCustomConfig, $this->clientKey($request->query('app')), includeConfigGroup: true);
 
-        return $this->previewResponse($result, $user);
+        return $this->previewResponse($result, $user, $xrayCustomConfig);
     }
 
     public function previewDraft(
@@ -233,17 +232,14 @@ class XrayCustomConfigController extends Controller
 
         $result = $service->build($user, $config, $this->clientKey($request->query('app')), includeConfigGroup: true);
 
-        return $this->previewResponse($result, $user);
+        return $this->previewResponse($result, $user, $config);
     }
 
-    private function previewResponse(SubscriptionBuildResult $result, User $user): JsonResponse
+    private function previewResponse(SubscriptionBuildResult $result, User $user, XrayCustomConfig $config): JsonResponse
     {
-        $isUri = $result->fileExtension === 'txt';
-
         return response()->json([
             'user_id' => $user->id,
-            'format' => $isUri ? 'uri' : 'json',
-            'content' => $isUri ? base64_decode($result->content, true) : json_decode($result->content, false, flags: JSON_THROW_ON_ERROR),
+            ...app(ConfigurationPreviewPresenter::class)->present($result, $config),
         ]);
     }
 
@@ -364,24 +360,7 @@ class XrayCustomConfigController extends Controller
                 ->values(),
             'site_routings' => XraySiteRoutingResource::collection(XrayRouting::query()->ordered()->get())->resolve(),
             'create_site_routing_url' => route('xray-site-routings.store'),
-            'targets' => [
-                'servers' => Server::query()->whereHas('xrayInbounds')->with([
-                    'xrayInbounds' => fn ($query) => $query->select('id', 'server_id', 'external_id', 'params'),
-                ])->ordered()->get()->map(fn (Server $server): array => [
-                    'id' => $server->id,
-                    'name' => $server->name,
-                    'xray_inbounds' => $server->xrayInbounds->map(fn ($inbound): array => [
-                        'id' => $inbound->id,
-                        'external_id' => $inbound->external_id,
-                        'protocol' => (string) data_get($inbound->params, 'protocol', ''),
-                        'remark' => (string) data_get($inbound->params, 'remark', ''),
-                    ])->values()->all(),
-                ])->values()->all(),
-                'external_subscriptions' => VlessExternalSubscription::query()->with('configs:id,vless_external_subscription_id,name')
-                    ->ordered()->get(['id', 'name']),
-
-                'proxies' => Proxy::query()->with('server:id,name')->orderBy('server_id')->orderBy('sort_order')->get(),
-            ],
+            'targets' => app(ConfigurationEditorTargets::class)->get(),
         ];
     }
 
@@ -393,6 +372,8 @@ class XrayCustomConfigController extends Controller
             'name' => $config->name,
             'configuration_type' => $config->configuration_type,
             'output_format' => $config->output_format,
+            'protocols' => $config->protocols ?? [],
+            'external_mode' => $config->external_mode ?? 'per_node',
             'preserve_source_json' => $config->preserve_source_json,
             'include_in_legacy' => $config->include_in_legacy,
             'subtitle' => $config->subtitle,
@@ -445,6 +426,7 @@ class XrayCustomConfigController extends Controller
             'links' => [
                 'edit' => route('xray-custom-configs.edit', $config),
                 'duplicate' => route('xray-custom-configs.duplicate', $config),
+                'destroy' => route('xray-custom-configs.destroy', $config),
             ],
         ];
     }

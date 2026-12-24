@@ -4,6 +4,7 @@ import { Head, router, useForm } from '@inertiajs/vue3';
 import AppLayout from '../../Layouts/AppLayout.vue';
 import JsonSectionEditor from '../../Shared/JsonSectionEditor.vue';
 import SiteRoutesSection from './SiteRoutesSection.vue';
+import SourceCreateModal from './SourceCreateModal.vue';
 
 defineOptions({ layout: AppLayout });
 
@@ -24,11 +25,15 @@ const props = defineProps({
 
 const initial = props.config || {};
 const initialBase = initial.base_settings || {};
-const slugify = (value) => String(value || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+const transliteration = Object.fromEntries([...('абвгдеёжзийклмнопрстуфхцчшщъыьэюя')].map((letter, index) => [letter,
+    ['a','b','v','g','d','e','yo','zh','z','i','y','k','l','m','n','o','p','r','s','t','u','f','kh','ts','ch','sh','sch','','y','','e','yu','ya'][index]]));
+const slugify = (value) => String(value || '').trim().toLowerCase().replace(/[а-яё]/g, (letter) => transliteration[letter] ?? '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 const form = useForm({
     configuration_type: initial.configuration_type || (props.method === 'put' ? 'custom' : ''),
     output_format: initial.output_format || 'json',
     preserve_source_json: Boolean(initial.preserve_source_json),
+    protocols: initial.protocols || [],
+    external_mode: initial.external_mode || 'per_node',
     name: initial.name || '', slug: initial.slug || slugify(initial.name), description: initial.description || '', subtitle: initial.subtitle || '',
     dns_settings_id: initial.dns_settings_id || '', geodata_id: initial.geodata_id || '', geodata_by_client: initial.geodata_by_client || { incy: null, happ: null, v2raytun: null, other: null },
     xray_inbound_ids: initial.xray_inbound_ids || [], external_subscription_config_ids: initial.external_subscription_config_ids || [], external_subscription_ids: initial.external_subscription_ids || [],
@@ -37,13 +42,14 @@ const form = useForm({
     is_active: initial.is_active ?? true, is_public: initial.is_public ?? true, is_free: initial.is_free ?? false, sort_order: initial.sort_order ?? 0,
 });
 const steps = [
+    { key: 'basic', label: 'Основное' },
     { key: 'source', label: 'Тип и источник' },
     { key: 'format', label: 'Формат' },
     { key: 'routing', label: 'Роутинг' },
     { key: 'groups', label: 'Группы' },
     { key: 'preview', label: 'Превью' },
 ];
-const activeStep = ref('source');
+const activeStep = ref('basic');
 const stepIndex = computed(() => steps.findIndex((step) => step.key === activeStep.value));
 const typeOptions = [
     { value: 'inbound', label: 'Инбаунд', hint: 'Уже синхронизированный входящий узел сервера' },
@@ -53,6 +59,52 @@ const typeOptions = [
 ];
 const sourceFields = { inbound: 'xray_inbound_ids', proxy: 'proxy_ids', external_subscription: 'external_subscription_ids' };
 const jsonOptionsAvailable = computed(() => form.output_format === 'json' && !form.preserve_source_json);
+const externalMode = computed(() => form.configuration_type === 'external_subscription' && form.output_format === 'json' && !form.preserve_source_json);
+const canBalance = computed(() => Boolean(form.configuration_type) && jsonOptionsAvailable.value && (form.configuration_type !== 'external_subscription' || form.external_mode === 'combined'));
+const sourceCreateType = ref(null);
+const sourceMessage = ref('');
+const handleSourceCreated = (item) => {
+    sourceCreateType.value = null;
+    sourceMessage.value = item.syncError || 'Источник добавлен';
+    router.reload({ only: ['targets'], onSuccess: () => {
+        if (form.configuration_type === 'custom') {
+            toggle(sourceFields[item.type], item.id, true);
+        } else if (form.configuration_type === item.type) {
+            singleSource.value = item.id;
+        }
+    } });
+};
+const protocolNames = { vless: 'VLESS', vmess: 'VMess', trojan: 'Trojan', shadowsocks: 'Shadowsocks', wireguard: 'WireGuard', amneziawg: 'AmneziaWG', hysteria: 'Hysteria', hysteria2: 'Hysteria2', mtproto: 'MTProto', socks: 'SOCKS', http: 'HTTP' };
+const protocolLabel = (protocol) => protocolNames[protocol] || String(protocol || 'Неизвестен');
+const pluralRu = (count, words) => count + ' ' + words[new Intl.PluralRules('ru').select(count)];
+const protocolsFor = (source) => (form.output_format === 'uri' && source.uri_protocols ? source.uri_protocols : source.protocols) || (source.protocol ? [source.protocol] : []);
+const showProtocols = (source) => protocolsFor(source).map(protocolLabel).join(' / ') || 'Протокол не определён';
+const matchesProtocols = (source) => !form.protocols.length || protocolsFor(source).some((protocol) => form.protocols.includes(protocol));
+const matchesNodeProtocols = (source) => !form.protocols.length || (protocolsFor(source).length > 0 && protocolsFor(source).every((protocol) => form.protocols.includes(protocol)));
+const protocolOptions = computed(() => [...new Set([
+    ...(props.targets.servers || []).flatMap((server) => server.xray_inbounds.flatMap(protocolsFor)),
+    ...(props.targets.proxies || []).flatMap(protocolsFor),
+    ...(props.targets.external_subscriptions || []).flatMap(protocolsFor),
+    ...form.protocols,
+])].filter(Boolean).sort());
+const toggleProtocol = (protocol) => { form.protocols = form.protocols.includes(protocol) ? form.protocols.filter((item) => item !== protocol) : [...form.protocols, protocol]; };
+const selectedProtocols = computed(() => [...new Set([
+    ...(props.targets.servers || []).flatMap((server) => server.xray_inbounds.filter((node) => checked('xray_inbound_ids', node.id)).flatMap(protocolsFor)),
+    ...(props.targets.proxies || []).filter((proxy) => checked('proxy_ids', proxy.id)).flatMap(protocolsFor),
+    ...(props.targets.external_subscriptions || []).flatMap((source) => checked('external_subscription_ids', source.id) ? protocolsFor(source) : (source.configs || []).filter((node) => checked('external_subscription_config_ids', node.id)).flatMap(protocolsFor)),
+])].filter(Boolean));
+const eligibleProtocols = computed(() => selectedProtocols.value.filter((protocol) => !form.protocols.length || form.protocols.includes(protocol)));
+const sourceStatusFilter = ref('');
+const statusMatch = (source) => !sourceStatusFilter.value || (sourceStatusFilter.value === 'active' ? source.active !== false && source.is_ready !== false : source.active === false || source.is_ready === false);
+const sourceMatchesFilters = (source) => matchesProtocols(source) && statusMatch(source);
+const selectFormat = (format) => {
+    form.output_format = format;
+    if (format === 'uri') { form.preserve_source_json = false; form.external_mode = 'per_node'; }
+};
+const selectExternalMode = (mode) => {
+    if (mode === 'per_node' && groups.value.length && !window.confirm('Каждый узел станет отдельной конфигурацией. Группы балансировки не будут сохранены. Продолжить?')) return;
+    form.external_mode = mode;
+};
 const chooseType = (type) => {
     if (form.configuration_type === type) return;
     if (props.method === 'put') return;
@@ -60,6 +112,8 @@ const chooseType = (type) => {
     Object.values(sourceFields).forEach((field) => { form[field] = []; });
     form.external_subscription_config_ids = [];
     form.preserve_source_json = false;
+    form.external_mode = 'per_node';
+    form.protocols = [];
     groups.value = [];
 };
 const singleSource = computed({
@@ -71,15 +125,20 @@ const singleSource = computed({
 });
 const singleSourceOptions = computed(() => {
     const targets = props.targets;
+    const field = sourceFields[form.configuration_type];
+    const include = (source) => sourceMatchesFilters(source) || checked(field, source.id);
     if (form.configuration_type === 'inbound') {
-        return (targets.servers || []).flatMap((server) => server.xray_inbounds.map((node) => ({ value: node.id, label: server.name + ' · ' + inboundLabel(node) })));
+        return (targets.servers || []).flatMap((server) => server.xray_inbounds.filter(include).map((node) => ({ value: node.id, label: server.name + ' · ' + inboundLabel(node) })));
     }
     if (form.configuration_type === 'proxy') {
-        return (targets.proxies || []).map((proxy) => ({ value: proxy.id, label: (proxy.server?.name || 'Авто') + ' · ' + proxy.name }));
+        return (targets.proxies || []).filter(include).map((proxy) => ({ value: proxy.id, label: (proxy.server?.name || 'Авто') + ' · ' + proxy.name + ' · ' + showProtocols(proxy) }));
     }
-    return (targets.external_subscriptions || []).map((source) => ({ value: source.id, label: source.name + ' · ' + (source.configs?.length || 0) + ' узлов' }));
+    return (targets.external_subscriptions || []).filter(include).map((source) => ({ value: source.id, label: source.name + ' · ' + pluralRu(source.configs?.length || 0, { one: 'узел', few: 'узла', many: 'узлов', other: 'узлов' }) + ' · ' + showProtocols(source) }));
 });
-const canChooseSource = computed(() => Boolean(form.configuration_type) && (form.configuration_type === 'custom' || singleSourceOptions.value.some((item) => item.value === singleSource.value)));
+const canChooseSource = computed(() => Boolean(form.configuration_type) && (form.configuration_type === 'custom'
+    ? [form.xray_inbound_ids, form.proxy_ids, form.external_subscription_ids, form.external_subscription_config_ids].some((items) => items?.length)
+    : singleSourceOptions.value.some((item) => item.value === singleSource.value)));
+const previewReady = computed(() => canChooseSource.value && Boolean(form.name.trim()) && Boolean(form.slug.trim()));
 const goToStep = (key) => { activeStep.value = key; };
 const slugManuallyEdited = ref(Boolean(initial.slug && initial.slug !== slugify(initial.name)));
 watch(() => form.name, (name) => {
@@ -115,6 +174,7 @@ const previewContent = ref(null);
 const previewError = ref('');
 const previewing = ref(false);
 const previewExpanded = ref(true);
+const previewVariant = ref('visual');
 const previewCopied = ref(false);
 const previewRefreshScheduled = ref(false);
 let previewRefreshTimer = null;
@@ -150,7 +210,7 @@ const logLevelOptions = [
     { value: 'error', label: 'Ошибка' },
     { value: 'none', label: 'Отключено' },
 ];
-const groupOptions = computed(() => groups.value.map((group) => ({ value: group.tag, label: group.name || group.tag })));
+const groupOptions = computed(() => (canBalance.value ? (form.configuration_type === 'external_subscription' && form.external_mode === 'combined' && !groups.value.length ? [{ tag: 'external-pool', name: 'Автоматическая группа' }] : groups.value) : []).map((group) => ({ value: group.tag, label: group.name || group.tag })));
 const strategyLabel = (value) => strategyOptions.find((option) => option.value === value)?.label || value;
 
 const ids = (field) => (form[field] || []).map(Number);
@@ -173,23 +233,22 @@ const serverMatches = (server) => {
     const query = normalized(localSearch.value).trim();
     const countryMatches = !localCountry.value || server.name === localCountry.value;
     if (!countryMatches) return false;
-    if (!query) return true;
-    return normalized(server.name).includes(query) || (server.xray_inbounds || []).some((inbound) => normalized(inboundLabel(inbound)).includes(query));
+    return (server.xray_inbounds || []).some((inbound) => (sourceMatchesFilters(inbound) || checked('xray_inbound_ids', inbound.id))
+        && (!query || normalized(server.name).includes(query) || normalized(inboundLabel(inbound)).includes(query)));
 };
 const visibleServers = computed(() => (props.targets.servers || []).filter(serverMatches));
 const visibleInbounds = (server) => {
     const query = normalized(localSearch.value).trim();
-    if (!query || normalized(server.name).includes(query)) return server.xray_inbounds || [];
-    return (server.xray_inbounds || []).filter((inbound) => normalized(inboundLabel(inbound)).includes(query));
+    return (server.xray_inbounds || []).filter((inbound) => (sourceMatchesFilters(inbound) || checked('xray_inbound_ids', inbound.id))
+        && (!query || normalized(server.name).includes(query) || normalized(inboundLabel(inbound)).includes(query)));
 };
 const countries = computed(() => [...new Set((props.targets.servers || []).map((server) => server.name).filter(Boolean))]);
-const serverSelectedCount = (server) => (server.xray_inbounds || []).filter((inbound) => checked('xray_inbound_ids', inbound.id)).length;
 const serverState = (server) => {
-    const total = (server.xray_inbounds || []).length;
-    const selected = serverSelectedCount(server);
+    const total = visibleInbounds(server).length;
+    const selected = visibleInbounds(server).filter((inbound) => checked('xray_inbound_ids', inbound.id)).length;
     return { total, selected, checked: total > 0 && selected === total, indeterminate: selected > 0 && selected < total };
 };
-const toggleServer = (server, value) => (server.xray_inbounds || []).forEach((inbound) => toggle('xray_inbound_ids', inbound.id, value));
+const toggleServer = (server, value) => visibleInbounds(server).forEach((inbound) => toggle('xray_inbound_ids', inbound.id, value));
 const selectVisibleInbounds = (value) => visibleServers.value.flatMap((server) => visibleInbounds(server)).forEach((inbound) => toggle('xray_inbound_ids', inbound.id, value));
 const isServerExpanded = (id) => expandedServers.value.has(Number(id));
 const toggleServerExpanded = (id) => {
@@ -199,14 +258,15 @@ const toggleServerExpanded = (id) => {
 };
 const subscriptionMatches = (subscription) => {
     const query = normalized(subscriptionSearch.value).trim();
+    if (!sourceMatchesFilters(subscription) && !checked('external_subscription_ids', subscription.id)) return false;
     if (!query) return true;
     return normalized(subscription.name).includes(query) || (subscription.configs || []).some((config) => normalized(config.name).includes(query));
 };
 const visibleSubscriptions = computed(() => (props.targets.external_subscriptions || []).filter(subscriptionMatches));
 const visibleConfigs = (subscription) => {
     const query = normalized(subscriptionSearch.value).trim();
-    if (!query || normalized(subscription.name).includes(query)) return subscription.configs || [];
-    return (subscription.configs || []).filter((config) => normalized(config.name).includes(query));
+    return (subscription.configs || []).filter((config) => matchesNodeProtocols(config)
+        && (!query || normalized(subscription.name).includes(query) || normalized(config.name).includes(query)));
 };
 const subscriptionSelectedCount = (subscription) => checked('external_subscription_ids', subscription.id) ? subscription.configs.length : 0;
 const subscriptionState = (subscription) => {
@@ -225,7 +285,7 @@ const proxyMatches = (proxy) => {
     const query = normalized(proxySearch.value).trim();
     const countryMatches = !proxyCountry.value || proxy.server?.name === proxyCountry.value;
     const statusMatches = !proxyStatus.value || (proxyStatus.value === 'available' ? proxy.is_ready : !proxy.is_ready);
-    if (!countryMatches || !statusMatches) return false;
+    if (!countryMatches || !statusMatches || (!sourceMatchesFilters(proxy) && !checked('proxy_ids', proxy.id))) return false;
     return !query || normalized(`${proxy.server?.name || ''} ${proxy.name}`).includes(query);
 };
 const visibleProxies = computed(() => (props.targets.proxies || []).filter(proxyMatches));
@@ -336,19 +396,18 @@ const toggleMemberSubscription = (subscription, value) => activeGroup.value && t
 const buildGroups = () => groups.value.map(({ _tagManuallyEdited, _menuOpen, ...group }, index) => ({ ...group, xray_inbound_ids: group.xray_inbound_ids.filter((id) => checked('xray_inbound_ids', id)), external_subscription_config_ids: (group.external_subscription_config_ids || []).filter((id) => checked('external_subscription_config_ids', id)), external_subscription_ids: (group.external_subscription_ids || []).filter((id) => checked('external_subscription_ids', id)), proxy_ids: group.proxy_ids.filter((id) => checked('proxy_ids', id)), sort_order: index }));
 watch([() => form.data(), settings, baseSettingsJson, groups], () => { hasUnsavedChanges.value = true; }, { deep: true });
 watch([() => form.data(), settings, baseSettingsJson, groups, siteRoutings, previewMode, previewClient, previewUserId], () => {
-    const hadPreview = Boolean(previewContent.value) || previewRefreshScheduled.value;
     previewRevision += 1;
     previewContent.value = null;
     previewError.value = '';
     if (previewRefreshTimer) window.clearTimeout(previewRefreshTimer);
     previewRefreshScheduled.value = false;
-    if (!hadPreview || activeStep.value !== 'preview') return;
+    if (!previewReady.value) return;
     previewRefreshScheduled.value = true;
     previewRefreshTimer = window.setTimeout(async () => {
         previewRefreshScheduled.value = false;
         await preview();
-    }, 10000);
-}, { deep: true });
+    }, 850);
+}, { deep: true, immediate: true });
 watch(baseSettingsJson, (value) => {
     try {
         const parsed = JSON.parse(value || '{}');
@@ -438,8 +497,15 @@ const requestPayload = (baseSettings = buildBaseSettings()) => ({
     site_routing_ids: jsonOptionsAvailable.value ? ids('site_routing_ids') : [],
     preserve_source_json: form.output_format === 'json' && form.configuration_type === 'external_subscription' && form.preserve_source_json,
     base_settings_json: JSON.stringify(baseSettings || {}),
-    outbound_groups_json: JSON.stringify(jsonOptionsAvailable.value ? buildGroups() : []),
+    external_mode: externalMode.value ? form.external_mode : 'per_node',
+    outbound_groups_json: JSON.stringify(canBalance.value ? buildGroups() : []),
 });
+const deleteProfile = () => {
+    if (!props.config?.id || !window.confirm('Удалить этот профиль? Исходные узлы и общие правила останутся.')) return;
+    router.delete(props.config.links?.destroy || '/xray-custom-configs/' + props.config.id, {
+        onError: (errors) => { form.setError('configuration', errors.configuration || 'Не удалось удалить конфигурацию.'); },
+    });
+};
 const submit = () => {
     if (!canChooseSource.value) { goToStep('source'); return; }
     const baseSettings = buildBaseSettings();
@@ -451,8 +517,10 @@ const submit = () => {
     props.method === 'put' ? request.put(props.submit_url, options) : request.post(props.submit_url, options);
 };
 const preview = async () => {
+    if (previewRefreshTimer) window.clearTimeout(previewRefreshTimer);
+    previewRefreshScheduled.value = false;
     const baseSettings = buildBaseSettings();
-    if (baseSettings === null || !canChooseSource.value) return;
+    if (baseSettings === null || !previewReady.value) return;
     const revision = previewRevision;
     const requestId = ++previewRequest;
     previewContent.value = null;
@@ -546,13 +614,14 @@ const saveResource = async () => {
 
 <template>
     <Head :title="props.method === 'put' ? 'Редактирование конфигурации Xray' : 'Создание конфигурации Xray'" />
+    <div class="configuration-workspace">
     <section class="page-card stack xray-config-form">
         <div class="page-header"><div><h1>{{ props.method === 'put' ? 'Редактирование конфигурации Xray' : 'Создание конфигурации Xray' }}</h1></div></div>
         <form class="grid grid--two" novalidate @submit.prevent="submit">
             <div class="configuration-steps">
                 <button v-for="(step, index) in steps" :key="step.key" type="button" class="configuration-step"
                     :class="{ 'is-current': activeStep === step.key }" :aria-current="activeStep === step.key ? 'step' : undefined"
-                    :disabled="index > 0 && !canChooseSource" @click="goToStep(step.key)">
+                    @click="goToStep(step.key)">
                     <span>{{ index + 1 }}</span>{{ step.label }}
                 </button>
             </div>
@@ -560,67 +629,7 @@ const saveResource = async () => {
                 <strong>Проверьте настройки</strong>
                 <div v-for="(error, field) in form.errors" :key="field">{{ error }}</div>
             </div>
-            <div v-show="activeStep === 'source'" class="configuration-panel">
-                <div class="form-section">
-                    <h2>Тип конфигурации</h2>
-                    <div class="configuration-types">
-                        <button v-for="type in typeOptions" :key="type.value" type="button" class="configuration-type"
-                            :class="{ 'is-current': form.configuration_type === type.value }"
-                            :aria-pressed="form.configuration_type === type.value" :disabled="props.method === 'put' && form.configuration_type !== type.value"
-                            @click="chooseType(type.value)">
-                            <strong>{{ type.label }}</strong><small>{{ type.hint }}</small>
-                        </button>
-                    </div>
-                    <label v-if="form.configuration_type && form.configuration_type !== 'custom'" class="field">
-                        <span>Существующий источник</span>
-                        <AppSelect v-model="singleSource" :options="singleSourceOptions" filter placeholder="Выберите источник" />
-                        <small v-if="singleSource && !singleSourceOptions.some((source) => source.value === singleSource)">Источник недоступен. Выберите другой.</small>
-                    </label>
-                    <small v-if="form.configuration_type === 'inbound'">Создание и настройка инбаундов в 3x-ui здесь не выполняются.</small>
-                    <div v-if="form.configuration_type === 'proxy' || form.configuration_type === 'external_subscription'" class="resource-actions">
-                        <AppButton variant="secondary" target="_blank" :href="form.configuration_type === 'proxy' ? '/proxies/create' : '/vless-external-subscriptions/create'">Новый источник</AppButton>
-                        <AppButton variant="secondary" type="button" @click="router.reload({ only: ['targets'] })">Обновить список</AppButton>
-                    </div>
-                </div>
-            <div v-if="form.configuration_type === 'custom'" class="source-section">
-                <div class="source-section__header"><div><h2>Источники</h2><p>Выберите источники исходящих подключений для этой конфигурации.</p></div><strong>{{ totalSourcesSelected }} выбрано</strong></div>
-                <div class="source-picker">
-                    <div class="source-picker__header"><h3>Локальные серверы и входящие узлы</h3><strong>{{ localSelectedCount }} выбрано</strong></div>
-                    <div class="source-toolbar"><AppInput v-model="localSearch" placeholder="Поиск серверов или входящих узлов…" /><AppSelect v-model="localCountry" :options="countries.map((country) => ({ value: country, label: country }))" placeholder="Страна" /></div>
-                    <div class="source-actions"><label class="field-row"><input type="checkbox" :checked="visibleServers.length > 0 && visibleServers.every((server) => visibleInbounds(server).length > 0 && visibleInbounds(server).every((inbound) => checked('xray_inbound_ids', inbound.id)))" @change="selectVisibleInbounds($event.target.checked)"> Выбрать все видимые</label><button type="button" class="picker-text-button" @click="selectVisibleInbounds(false)">Снять выделение</button></div>
-                    <div class="source-list">
-                        <div v-for="server in visibleServers" :key="server.id" class="source-group">
-                            <div class="source-parent-row">
-                                <input type="checkbox" :checked="serverState(server).checked" :indeterminate="serverState(server).indeterminate" @change="toggleServer(server, $event.target.checked)">
-                                <button type="button" class="source-expand" :aria-expanded="isServerExpanded(server.id)" @click="toggleServerExpanded(server.id)"><span>{{ countryFlag(server.name) }} {{ server.name }}</span><span class="source-count">{{ serverState(server).selected }} / {{ serverState(server).total }} выбрано</span><span class="source-chevron">{{ isServerExpanded(server.id) ? '⌄' : '›' }}</span></button>
-                            </div>
-                            <div v-if="isServerExpanded(server.id)" class="source-children"><label v-for="inbound in visibleInbounds(server)" :key="inbound.id" class="source-child-row"><input type="checkbox" :checked="checked('xray_inbound_ids', inbound.id)" @change="toggle('xray_inbound_ids', inbound.id, $event.target.checked)"><span>{{ inboundLabel(inbound) }}</span></label></div>
-                        </div>
-                        <p v-if="visibleServers.length === 0" class="source-empty">Не найдено подходящих серверов или входящих узлов.</p>
-                    </div>
-                </div>
-                <div class="source-picker">
-                    <div class="source-picker__header"><h3>Внешние подписки</h3><strong>{{ externalSelectedCount }} выбрано</strong></div>
-                    <div class="source-toolbar source-toolbar--single"><AppInput v-model="subscriptionSearch" placeholder="Поиск подписок…" /></div>
-                    <div class="source-actions"><label class="field-row"><input type="checkbox" :checked="visibleSubscriptions.length > 0 && visibleSubscriptions.every((subscription) => subscriptionChecked(subscription))" @change="selectVisibleSubscriptions($event.target.checked)"> Выбрать все видимые</label><button type="button" class="picker-text-button" @click="selectVisibleSubscriptions(false)">Снять выделение</button></div>
-                    <div class="source-list">
-                        <div v-for="subscription in visibleSubscriptions" :key="subscription.id" class="source-group">
-                            <div class="source-parent-row">
-                                <input type="checkbox" :checked="subscriptionState(subscription).checked" :indeterminate="subscriptionState(subscription).indeterminate" @change="toggleSubscription(subscription, $event.target.checked)">
-                                <button type="button" class="source-expand" :aria-expanded="isSubscriptionExpanded(subscription.id)" @click="toggleSubscriptionExpanded(subscription.id)"><span>{{ subscription.name }}</span><span class="source-count">{{ subscriptionState(subscription).selected }} / {{ subscriptionState(subscription).total }} конфигураций выбрано</span><span class="source-chevron">{{ isSubscriptionExpanded(subscription.id) ? '⌄' : '›' }}</span></button>
-                            </div>
-                            <div v-if="isSubscriptionExpanded(subscription.id)" class="source-children"><span v-for="config in visibleConfigs(subscription)" :key="config.id" class="source-child-row">{{ config.name }}</span></div>
-                        </div>
-                        <p v-if="visibleSubscriptions.length === 0" class="source-empty">Не найдено подходящих подписок.</p>
-                    </div>
-                </div>
-                <div class="source-picker">
-                    <div class="source-picker__header"><h3>Прокси-узлы</h3><strong>{{ proxySelectedCount }} выбрано</strong></div>
-                    <div class="source-toolbar source-toolbar--triple"><AppInput v-model="proxySearch" placeholder="Поиск прокси-узлов…" /><AppSelect v-model="proxyCountry" :options="proxyCountries.map((country) => ({ value: country, label: country }))" placeholder="Страна" /><AppSelect v-model="proxyStatus" :options="[{ value: 'available', label: 'Доступен' }, { value: 'unavailable', label: 'Недоступен' }]" placeholder="Состояние" /></div>
-                    <div class="source-actions"><label class="field-row"><input type="checkbox" :checked="visibleProxies.length > 0 && visibleProxies.every((proxy) => checked('proxy_ids', proxy.id))" @change="selectVisibleProxies($event.target.checked)"> Выбрать все видимые</label><button type="button" class="picker-text-button" @click="selectVisibleProxies(false)">Снять выделение</button></div>
-                    <div class="source-list source-list--flat"><label v-for="proxy in visibleProxies" :key="proxy.id" class="source-child-row"><input type="checkbox" :checked="checked('proxy_ids', proxy.id)" @change="toggle('proxy_ids', proxy.id, $event.target.checked)"><span>{{ countryFlag(proxy.server?.name) }} {{ proxy.server?.name || 'Авто' }} · {{ proxy.name }}<small>{{ proxy.is_ready ? 'Доступен' : 'Недоступен' }}</small></span></label><p v-if="visibleProxies.length === 0" class="source-empty">Нет прокси-узлов по заданным условиям.</p></div>
-                </div>
-            </div>
+            <div v-show="activeStep === 'basic'" class="configuration-panel">
             <div class="form-section">
                 <h2>Основная информация</h2>
                 <div class="grid grid--two">
@@ -650,21 +659,99 @@ const saveResource = async () => {
                 <small v-if="form.errors.user_ids" class="field-error">{{ form.errors.user_ids }}</small>
             </div>
             </div>
+            <div v-show="activeStep === 'source'" class="configuration-panel">
+                <div class="form-section">
+                    <h2>Тип конфигурации</h2>
+                    <div class="configuration-types">
+                        <button v-for="type in typeOptions" :key="type.value" type="button" class="configuration-type"
+                            :class="{ 'is-current': form.configuration_type === type.value }"
+                            :aria-pressed="form.configuration_type === type.value" :disabled="props.method === 'put' && form.configuration_type !== type.value"
+                            @click="chooseType(type.value)">
+                            <strong>{{ type.label }}</strong><small>{{ type.hint }}</small>
+                        </button>
+                    </div>
+                    <div v-if="form.configuration_type" class="source-filters">
+                        <label class="field"><span>Активность источников</span><AppSelect v-model="sourceStatusFilter" placeholder="Все источники" :options="[{ value: '', label: 'Все источники' }, { value: 'active', label: 'Активные' }, { value: 'inactive', label: 'Неактивные' }]" /></label>
+                        <div class="field"><span>Протоколы выдачи</span><div class="protocol-filters">
+                            <button type="button" class="protocol-chip" :class="{ 'is-selected': !form.protocols.length }" @click="form.protocols = []">Все</button>
+                            <button v-for="protocol in protocolOptions" :key="protocol" type="button" class="protocol-chip" :class="{ 'is-selected': form.protocols.includes(protocol) }" :aria-pressed="form.protocols.includes(protocol)" @click="toggleProtocol(protocol)">{{ protocolLabel(protocol) }}</button>
+                        </div><small>Выбранные протоколы ограничивают фактическую выдачу при обновлении внешней подписки. Смешанный JSON-узел включается только при совпадении всех его протоколов.</small></div>
+                        <p v-if="selectedProtocols.length > 1" class="protocol-warning"><strong>Выбраны источники с несколькими протоколами:</strong> {{ selectedProtocols.map(protocolLabel).join(' · ') }}. {{ eligibleProtocols.length === 1 ? 'Фильтр разрешает только ' + protocolLabel(eligibleProtocols[0]) + '; фактический результат ниже.' : 'Проверьте итоговый набор в превью.' }}</p>
+                        <p v-if="selectedProtocols.length && !eligibleProtocols.length" class="protocol-warning">Выбранные источники не соответствуют фильтру протоколов.</p>
+                    </div>
+                    <label v-if="form.configuration_type && form.configuration_type !== 'custom'" class="field">
+                        <span>Существующий источник</span>
+                        <AppSelect v-model="singleSource" :options="singleSourceOptions" filter placeholder="Выберите источник" />
+                        <small v-if="singleSource && !singleSourceOptions.some((source) => source.value === singleSource)">Источник недоступен. Выберите другой.</small>
+                    </label>
+                    <div v-if="form.configuration_type === 'proxy' || form.configuration_type === 'external_subscription'" class="resource-actions source-create-actions">
+                        <AppButton variant="secondary" type="button" @click="sourceCreateType = form.configuration_type">Новый источник</AppButton>
+                        <AppButton variant="secondary" type="button" @click="router.reload({ only: ['targets'] })">Обновить список</AppButton>
+                    </div>
+                    <small v-if="sourceMessage">{{ sourceMessage }}</small>
+                </div>
+            <div v-if="form.configuration_type === 'custom'" class="source-section">
+                <div class="source-section__header"><div><h2>Источники</h2><p>Выберите источники исходящих подключений для этой конфигурации.</p></div><strong>{{ totalSourcesSelected }} выбрано</strong></div>
+                <div class="source-picker">
+                    <div class="source-picker__header"><h3>Локальные серверы и входящие узлы</h3><strong>{{ localSelectedCount }} выбрано</strong></div>
+                    <div class="source-toolbar"><AppInput v-model="localSearch" placeholder="Поиск серверов или входящих узлов…" /><AppSelect v-model="localCountry" :options="countries.map((country) => ({ value: country, label: country }))" placeholder="Страна" /></div>
+                    <div class="source-actions"><label class="field-row"><input type="checkbox" :checked="visibleServers.length > 0 && visibleServers.every((server) => visibleInbounds(server).length > 0 && visibleInbounds(server).every((inbound) => checked('xray_inbound_ids', inbound.id)))" @change="selectVisibleInbounds($event.target.checked)"> Выбрать все видимые</label><button type="button" class="picker-text-button" @click="selectVisibleInbounds(false)">Снять выделение</button></div>
+                    <div class="source-list">
+                        <div v-for="server in visibleServers" :key="server.id" class="source-group">
+                            <div class="source-parent-row">
+                                <input type="checkbox" :checked="serverState(server).checked" :indeterminate="serverState(server).indeterminate" @change="toggleServer(server, $event.target.checked)">
+                                <button type="button" class="source-expand" :aria-expanded="isServerExpanded(server.id)" @click="toggleServerExpanded(server.id)"><span>{{ countryFlag(server.name) }} {{ server.name }}</span><span class="source-count">{{ serverState(server).selected }} / {{ serverState(server).total }} выбрано</span><span class="source-chevron">{{ isServerExpanded(server.id) ? '⌄' : '›' }}</span></button>
+                            </div>
+                            <div v-if="isServerExpanded(server.id)" class="source-children"><label v-for="inbound in visibleInbounds(server)" :key="inbound.id" class="source-child-row"><input type="checkbox" :checked="checked('xray_inbound_ids', inbound.id)" @change="toggle('xray_inbound_ids', inbound.id, $event.target.checked)"><span>{{ inboundLabel(inbound) }}</span></label></div>
+                        </div>
+                        <p v-if="visibleServers.length === 0" class="source-empty">Не найдено подходящих серверов или входящих узлов.</p>
+                    </div>
+                </div>
+                <div class="source-picker">
+                    <div class="source-picker__header"><h3>Внешние подписки</h3><AppButton variant="secondary" type="button" @click="sourceCreateType = 'external_subscription'">+ Добавить</AppButton><strong>{{ externalSelectedCount }} выбрано</strong></div>
+                    <div class="source-toolbar source-toolbar--single"><AppInput v-model="subscriptionSearch" placeholder="Поиск подписок…" /></div>
+                    <div class="source-actions"><label class="field-row"><input type="checkbox" :checked="visibleSubscriptions.length > 0 && visibleSubscriptions.every((subscription) => subscriptionChecked(subscription))" @change="selectVisibleSubscriptions($event.target.checked)"> Выбрать все видимые</label><button type="button" class="picker-text-button" @click="selectVisibleSubscriptions(false)">Снять выделение</button></div>
+                    <div class="source-list">
+                        <div v-for="subscription in visibleSubscriptions" :key="subscription.id" class="source-group">
+                            <div class="source-parent-row">
+                                <input type="checkbox" :checked="subscriptionState(subscription).checked" :indeterminate="subscriptionState(subscription).indeterminate" @change="toggleSubscription(subscription, $event.target.checked)">
+                                <button type="button" class="source-expand" :aria-expanded="isSubscriptionExpanded(subscription.id)" @click="toggleSubscriptionExpanded(subscription.id)"><span>{{ subscription.name }} <small>{{ showProtocols(subscription) }}</small></span><span class="source-count">{{ subscriptionState(subscription).selected }} / {{ subscriptionState(subscription).total }} конфигураций выбрано</span><span class="source-chevron">{{ isSubscriptionExpanded(subscription.id) ? '⌄' : '›' }}</span></button>
+                            </div>
+                            <div v-if="isSubscriptionExpanded(subscription.id)" class="source-children"><span v-for="config in visibleConfigs(subscription)" :key="config.id" class="source-child-row">{{ config.name }} · {{ showProtocols(config) }}</span></div>
+                        </div>
+                        <p v-if="visibleSubscriptions.length === 0" class="source-empty">Не найдено подходящих подписок.</p>
+                    </div>
+                </div>
+                <div class="source-picker">
+                    <div class="source-picker__header"><h3>Прокси-узлы</h3><AppButton variant="secondary" type="button" @click="sourceCreateType = 'proxy'">+ Добавить</AppButton><strong>{{ proxySelectedCount }} выбрано</strong></div>
+                    <div class="source-toolbar source-toolbar--triple"><AppInput v-model="proxySearch" placeholder="Поиск прокси-узлов…" /><AppSelect v-model="proxyCountry" :options="proxyCountries.map((country) => ({ value: country, label: country }))" placeholder="Страна" /><AppSelect v-model="proxyStatus" :options="[{ value: 'available', label: 'Доступен' }, { value: 'unavailable', label: 'Недоступен' }]" placeholder="Состояние" /></div>
+                    <div class="source-actions"><label class="field-row"><input type="checkbox" :checked="visibleProxies.length > 0 && visibleProxies.every((proxy) => checked('proxy_ids', proxy.id))" @change="selectVisibleProxies($event.target.checked)"> Выбрать все видимые</label><button type="button" class="picker-text-button" @click="selectVisibleProxies(false)">Снять выделение</button></div>
+                    <div class="source-list source-list--flat"><label v-for="proxy in visibleProxies" :key="proxy.id" class="source-child-row"><input type="checkbox" :checked="checked('proxy_ids', proxy.id)" @change="toggle('proxy_ids', proxy.id, $event.target.checked)"><span>{{ countryFlag(proxy.server?.name) }} {{ proxy.server?.name || 'Авто' }} · {{ proxy.name }} · {{ showProtocols(proxy) }}<small>{{ proxy.is_ready ? 'Доступен' : 'Недоступен' }}</small></span></label><p v-if="visibleProxies.length === 0" class="source-empty">Нет прокси-узлов по заданным условиям.</p></div>
+                </div>
+            </div>
+            </div>
             <div v-show="activeStep === 'format'" class="configuration-panel">
                 <div class="form-section">
                     <h2>Формат выдачи</h2>
                     <div class="configuration-types configuration-types--two">
-                        <button type="button" class="configuration-type" :class="{ 'is-current': form.output_format === 'json' }" :aria-pressed="form.output_format === 'json'" @click="form.output_format = 'json'">
+                        <button type="button" class="configuration-type" :class="{ 'is-current': form.output_format === 'json' }" :aria-pressed="form.output_format === 'json'" @click="selectFormat('json')">
                             <strong>Xray JSON</strong><small>Роутинг, DNS, геоданные, балансировка и группы.</small>
                         </button>
-                        <button type="button" class="configuration-type" :class="{ 'is-current': form.output_format === 'uri' }" :aria-pressed="form.output_format === 'uri'" @click="form.output_format = 'uri'; form.preserve_source_json = false">
+                        <button type="button" class="configuration-type" :class="{ 'is-current': form.output_format === 'uri' }" :aria-pressed="form.output_format === 'uri'" @click="selectFormat('uri')">
                             <strong>URI / Base64</strong><small>Стандартные ссылки; произвольные правила Xray не передаются.</small>
                         </button>
                     </div>
                     <label v-if="form.output_format === 'json' && form.configuration_type === 'external_subscription'" class="field-row">
-                        <input v-model="form.preserve_source_json" type="checkbox">
+                        <input v-model="form.preserve_source_json" type="checkbox" @change="form.preserve_source_json && (form.external_mode = 'per_node')">
                         Использовать роутинг и настройки исходного JSON
                     </label>
+                    <div v-if="form.configuration_type === 'external_subscription'" class="field external-mode">
+                        <span>Как выдавать внешнюю подписку</span>
+                        <label class="field-row"><input type="radio" :checked="form.external_mode === 'per_node'" @change="selectExternalMode('per_node')"> Отдельная конфигурация на каждый узел</label>
+                        <small>Одинаковые правила применяются к каждому актуальному конфигу при получении подписки.</small>
+                        <label class="field-row"><input type="radio" :checked="form.external_mode === 'combined'" :disabled="!externalMode" @change="selectExternalMode('combined')"> Объединить в один профиль</label>
+                        <small>Все совместимые узлы объединяются в группу балансировки. Доступно для JSON с собственными правилами.</small>
+                    </div>
                     <small v-if="!jsonOptionsAvailable">Собственные настройки роутинга и балансировки в этом режиме не применяются.</small>
                     <small>Для URI из импортированного JSON передаётся только совместимая ссылка узла, без исходной маршрутизации и балансировки.</small>
                     <small>Формат должен совпадать с форматом подписки, в которую будет добавлена конфигурация.</small>
@@ -705,7 +792,7 @@ const saveResource = async () => {
                     <div class="resource-actions"><AppButton variant="secondary" target="_blank" href="/config-groups">Управление группами</AppButton><AppButton variant="secondary" type="button" @click="router.reload({ only: ['groups'] })">Обновить список</AppButton></div>
                     <small v-if="form.output_format === 'uri'">URI-ссылки не передают отдельное поле группы; оно используется в каталоге и JSON-предпросмотре.</small>
                 </div>
-                <template v-if="jsonOptionsAvailable">
+                <template v-if="canBalance">
             <JsonSectionEditor v-model="groupsJson" title="Группы исходящих подключений" description="Объединяйте серверы, подписки и proxy-ноды в группы с балансировкой и резервными маршрутами.">
                 <div class="groups-section">
                     <div class="groups-section__header"><AppButton variant="secondary" type="button" @click="addGroup">+ Добавить группу</AppButton></div>
@@ -722,16 +809,17 @@ const saveResource = async () => {
                 </div>
             </JsonSectionEditor>
                 </template>
-                <p v-else class="configuration-note">Балансировка доступна только в JSON с собственными настройками.</p>
+                <p v-else class="configuration-note">Балансировка доступна для объединённого JSON-профиля с собственными настройками.</p>
+                <p v-if="externalMode && form.external_mode === 'combined' && !groups.length" class="configuration-note">Если не добавить группу вручную, все актуальные совместимые узлы войдут в автоматическую группу external-pool.</p>
             </div>
             <div v-show="activeStep === 'preview'" class="configuration-panel">
-                <p class="configuration-note">Проверьте результат для выбранного пользователя ниже. Для добавления в выдачу используйте раздел «Подписки» после сохранения.</p>
+                <p class="configuration-note">Проверьте итоговый результат в блоке предпросмотра. Для добавления в выдачу используйте раздел «Подписки» после сохранения.</p>
             </div>
             <div class="configuration-step-actions">
                 <AppButton v-if="stepIndex > 0" variant="secondary" type="button" @click="goToStep(steps[stepIndex - 1].key)">Назад</AppButton>
-                <AppButton v-if="stepIndex < steps.length - 1" type="button" :disabled="!canChooseSource" @click="goToStep(steps[stepIndex + 1].key)">Далее</AppButton>
+                <AppButton v-if="stepIndex < steps.length - 1" type="button" @click="goToStep(steps[stepIndex + 1].key)">Далее</AppButton>
             </div>
-            <div class="config-form-footer"><span :class="{ 'is-dirty': hasUnsavedChanges }">{{ props.method === 'post' ? 'Новая конфигурация' : (hasUnsavedChanges ? 'Есть несохранённые изменения' : 'Все изменения сохранены') }}</span><div class="actions"><button type="button" class="footer-cancel" @click="cancelEditing">Отмена</button><AppButton type="submit" :disabled="form.processing || !canChooseSource">Сохранить конфигурацию</AppButton></div></div>
+            <div class="config-form-footer"><span :class="{ 'is-dirty': hasUnsavedChanges }">{{ props.method === 'post' ? 'Новая конфигурация' : (hasUnsavedChanges ? 'Есть несохранённые изменения' : 'Все изменения сохранены') }}</span><div class="actions"><AppButton v-if="props.method === 'put'" variant="danger" type="button" @click="deleteProfile">Удалить профиль</AppButton><button type="button" class="footer-cancel" @click="cancelEditing">Отмена</button><AppButton type="submit" :disabled="form.processing || !canChooseSource">Сохранить конфигурацию</AppButton></div></div>
         </form>
         <div v-if="activeGroup" class="group-member-modal" @click.self="closeGroupMemberPicker">
             <section class="group-member-modal__card page-card stack">
@@ -748,13 +836,13 @@ const saveResource = async () => {
             </section>
         </div>
     </section>
-    <section v-show="activeStep === 'preview'" class="page-card stack preview-section">
+    <section class="page-card stack preview-section">
         <div class="preview-section__header">
             <button type="button" class="preview-section__toggle" :aria-expanded="previewExpanded" @click="previewExpanded = !previewExpanded">
                 <span><strong>Предпросмотр {{ previewFormatLabel }}</strong><small>Проверка итоговой конфигурации до сохранения</small></span>
                 <span class="source-chevron">{{ previewExpanded ? '⌄' : '›' }}</span>
             </button>
-            <span v-if="previewRefreshScheduled" class="preview-section__status">Обновится через 10 секунд</span>
+            <span v-if="previewRefreshScheduled" class="preview-section__status">Обновляется…</span>
         </div>
         <div v-if="previewExpanded" class="preview-section__body">
             <label class="field-row"><input v-model="previewMode" type="radio" value="admin"> От имени администратора</label>
@@ -762,17 +850,61 @@ const saveResource = async () => {
             <AppSelect v-if="previewMode === 'user'" v-model="previewUserId" :options="props.users.map((user) => ({ value: user.id, label: user.full_name || user.telegram_id }))" />
             <AppSelect v-if="form.output_format === 'json'" v-model="previewClient" :options="[{ value: 'incy', label: 'Incy' }, { value: 'happ', label: 'Happ' }, { value: 'v2raytun', label: 'V2RayTun' }, { value: 'other', label: 'Другое' }]" />
             <div class="preview-section__actions">
-                <AppButton variant="secondary" type="button" :disabled="previewing" @click="preview">{{ previewing ? 'Загрузка…' : 'Предпросмотр ' + previewFormatLabel }}</AppButton>
+                <AppButton variant="secondary" type="button" :disabled="previewing || !previewReady" @click="preview">{{ previewing ? 'Загрузка…' : 'Предпросмотр ' + previewFormatLabel }}</AppButton>
                 <AppButton v-if="previewContent" variant="secondary" type="button" @click="copyPreview">{{ previewCopied ? 'Скопировано' : 'Копировать ' + previewFormatLabel }}</AppButton>
             </div>
             <p v-if="previewError" class="form-error" role="alert">{{ previewError }}</p>
-            <pre v-if="previewContent" class="preview-json">{{ previewJson }}</pre>
+            <p v-if="!previewReady" class="configuration-note">Заполните название, короткое имя и выберите источник, чтобы увидеть фактическую выдачу.</p>
+            <div v-if="previewContent" class="preview-result">
+                <div class="preview-mode-switch">
+                    <button type="button" class="protocol-chip" :class="{ 'is-selected': previewVariant === 'visual' }" @click="previewVariant = 'visual'">Визуально</button>
+                    <button type="button" class="protocol-chip" :class="{ 'is-selected': previewVariant === 'raw' }" @click="previewVariant = 'raw'">{{ previewFormatLabel }}</button>
+                </div>
+                <div v-if="previewContent.protocols?.length" class="preview-protocols">
+                    <strong>Итоговые протоколы</strong>
+                    <span v-for="protocol in previewContent.protocols" :key="protocol" class="protocol-pill">{{ protocolLabel(protocol) }}</span>
+                </div>
+                <p v-if="previewContent.protocols?.length > 1" class="protocol-warning">В итоговой выдаче несколько протоколов.</p>
+                <p v-for="(warning, index) in previewContent.warnings || []" :key="index" class="protocol-warning">{{ warning }}</p>
+                <template v-if="previewVariant === 'visual'">
+                    <p class="configuration-note">{{ pluralRu(previewContent.profiles?.length || 0, { one: 'конфигурация', few: 'конфигурации', many: 'конфигураций', other: 'конфигураций' }) }} в выдаче</p>
+                    <div v-for="(profile, index) in previewContent.profiles || []" :key="index" class="visual-profile">
+                        <small v-if="profile.category" class="visual-category">{{ profile.category }}</small>
+                        <div class="visual-profile-title"><span class="visual-status-dot"></span><strong>{{ profile.name }}</strong></div>
+                        <small v-if="profile.subtitle" class="visual-subtitle">{{ profile.subtitle }}</small>
+                        <div class="visual-protocols"><span v-for="protocol in profile.protocols" :key="protocol" class="protocol-pill">{{ protocolLabel(protocol) }}</span><small v-if="!profile.protocols?.length">Протокол не определён</small></div>
+                    </div>
+                    <p v-if="!previewContent.profiles?.length" class="configuration-note">Для выбранного пользователя нет доступных конфигураций.</p>
+                </template>
+                <pre v-else class="preview-json">{{ previewJson }}</pre>
+            </div>
+            <div v-else-if="form.name && !previewReady" class="visual-profile"><small>Черновик</small><strong>{{ form.name }}</strong><small v-if="form.subtitle">{{ form.subtitle }}</small></div>
         </div>
     </section>
+    </div>
+    <SourceCreateModal v-if="sourceCreateType" :type="sourceCreateType" @close="sourceCreateType = null" @created="handleSourceCreated" />
     <div v-if="modal" class="resource-modal" @click.self="closeResourceModal"><section class="page-card stack resource-modal__card"><h2>{{ modal === 'dns' ? 'Новые настройки DNS' : 'Новые геоданные' }}</h2><label class="field"><span>Название</span><AppInput v-model="modalForm.name" /></label><label class="field"><span>Описание</span><AppTextarea v-model="modalForm.description" rows="2" /></label><template v-if="modal === 'dns'"><label class="field"><span>DNS-серверы: JSON-массив или через запятую</span><AppTextarea v-model="modalForm.servers" rows="8" spellcheck="false" placeholder='[{"address":"8.8.8.8","skipFallback":false}]' /></label><label class="field"><span>Стратегия запросов</span><AppSelect v-model="modalForm.query_strategy" :options="[{ value: 'UseIPv4', label: 'Только IPv4' }, { value: 'UseIPv6', label: 'Только IPv6' }, { value: 'UseIP', label: 'IPv4 и IPv6' }, { value: 'AsIs', label: 'Без изменения' }]" /></label><label class="field-row"><input v-model="modalForm.enable_parallel_query" type="checkbox"> Параллельные DNS-запросы</label><label class="field-row"><input v-model="modalForm.is_default" type="checkbox"> Использовать для всех простых JSON-конфигураций</label></template><template v-else><label class="field"><span>URL geoip.dat</span><AppInput v-model="modalForm.geoip_url" /></label><label class="field"><span>URL geosite.dat</span><AppInput v-model="modalForm.geosite_url" /></label></template><p v-if="modalError" class="form-error">{{ modalError }}</p><div class="actions"><AppButton type="button" @click="saveResource">Сохранить</AppButton><AppButton variant="secondary" type="button" @click="closeResourceModal">Отмена</AppButton></div></section></div>
 </template>
 
 <style scoped>
+.configuration-workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 320px); gap: 1rem; align-items: start; }
+.xray-config-form { min-width: 0; }
+.configuration-workspace > .preview-section { position: sticky; top: 5.5rem; min-width: 0; max-height: calc(100vh - 6.5rem); overflow: auto; margin: 0; }
+.source-filters { display: grid; gap: .75rem; margin-bottom: 1rem; }
+.source-create-actions { margin-top: .75rem; }
+.protocol-filters, .preview-mode-switch, .visual-protocols, .preview-protocols { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.protocol-chip { border: 1px solid #aeb8c9; border-radius: .55rem; padding: .35rem .7rem; background: transparent; color: inherit; cursor: pointer; }
+.protocol-chip.is-selected { border-color: #4285ed; box-shadow: inset 0 0 0 1px #4285ed; }
+.protocol-warning { background: #e7a53218; border-left: 3px solid #d69a16; padding: .6rem; border-radius: .35rem; font-size: .88rem; margin: .25rem 0; }
+.protocol-pill { display: inline-flex; background: #4285ed18; border: 1px solid #4285ed44; border-radius: .4rem; padding: .16rem .4rem; font-size: .75rem; font-weight: 600; }
+.preview-result { display: grid; gap: .65rem; }
+.visual-profile { border: 1px solid #aeb8c944; border-radius: .75rem; padding: .8rem; display: grid; gap: .4rem; min-width: 0; overflow-wrap: anywhere; background: #4285ed08; }
+.visual-category, .visual-subtitle { opacity: .8; }
+.visual-profile-title { display: flex; align-items: center; gap: .5rem; }
+.visual-status-dot { height: .6rem; width: .6rem; border-radius: 50%; flex-shrink: 0; background: #8c9fb4; }
+.external-mode { margin-top: .75rem; padding: .65rem; border: 1px solid #aeb8c944; border-radius: .5rem; }
+@media (max-width: 1180px) { .configuration-workspace { grid-template-columns: minmax(0,1fr); } .configuration-workspace > .preview-section { position: static; max-height: none; } }
+
 .configuration-steps, .configuration-step-actions { display: flex; flex-wrap: wrap; gap: .6rem; grid-column: 1 / -1; }
 .configuration-step-actions { justify-content: flex-end; }
 .configuration-step { display: flex; align-items: center; gap: .5rem; border: 1px solid var(--border, #b9c3d2); border-radius: .65rem; background: transparent; color: inherit; padding: .65rem .85rem; cursor: pointer; }

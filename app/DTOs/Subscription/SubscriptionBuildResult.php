@@ -8,5 +8,7 @@ class SubscriptionBuildResult
         public readonly string $content,
         public readonly string $contentType,
         public readonly string $fileExtension,
+        /** @var list<string> */
+        public readonly array $warnings = [],
     ) {}
 }

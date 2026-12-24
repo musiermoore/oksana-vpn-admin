@@ -13,8 +13,10 @@ use App\Models\ProxyGroup;
 use App\Models\Server;
 use App\Models\XrayInbound;
 use App\Services\Crud\ProxyCrudService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Inertia\Response;
 
 class ProxyController extends Controller
 {
@@ -36,13 +38,13 @@ class ProxyController extends Controller
         ]);
     }
 
-    public function create(Request $request)
+    public function create(Request $request): Response|JsonResponse
     {
         $sourceProxy = $request->integer('duplicate') > 0
             ? Proxy::query()->with(['server', 'xrayInbound:id,external_id', 'hosts'])->findOrFail($request->integer('duplicate'))
             : null;
 
-        return $this->inertia('Proxies/Form', [
+        $props = [
             'mode' => 'create',
             'submit_url' => route('proxies.store'),
             'method' => 'post',
@@ -50,7 +52,11 @@ class ProxyController extends Controller
             'server_options' => $this->getServerOptions(),
             'inbound_options_by_server' => $this->getInboundOptionsByServer(),
             'proxy_group_options' => $this->getProxyGroupOptions(),
-        ]);
+        ];
+
+        return $request->wantsJson()
+            ? response()->json($props)
+            : $this->inertia('Proxies/Form', $props);
     }
 
     public function duplicate(Proxy $proxy): RedirectResponse
@@ -58,9 +64,13 @@ class ProxyController extends Controller
         return redirect()->route('proxies.create', ['duplicate' => $proxy->getKey()]);
     }
 
-    public function store(StoreProxyRequest $request)
+    public function store(StoreProxyRequest $request): RedirectResponse|JsonResponse
     {
         $proxy = $this->proxyService->create($request->toDto());
+
+        if ($request->wantsJson()) {
+            return response()->json(['id' => (int) $proxy->id, 'name' => (string) $proxy->name], 201);
+        }
 
         return redirect()->route('proxies.edit', $proxy)
             ->with('success', 'Прокси успешно создан.');

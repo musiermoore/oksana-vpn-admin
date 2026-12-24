@@ -44,5 +44,8 @@ class XrayCustomConfigData extends Data
         public string $output_format = 'json',
         public bool $preserve_source_json = false,
         public bool $include_in_legacy = true,
+        /** @var list<string> */
+        public array $protocols = [],
+        public string $external_mode = 'per_node',
     ) {}
 }

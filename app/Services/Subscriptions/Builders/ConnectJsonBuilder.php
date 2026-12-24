@@ -12,6 +12,7 @@ use App\Models\XrayRouting;
 use App\Models\XrayRoutingGeodata;
 use App\Services\Subscriptions\ConnectJsonProfileSettingsProvider;
 use App\Services\Subscriptions\ConfigurationSourceSelector;
+use App\Services\Subscriptions\ConfigurationProtocol;
 use App\Services\Subscriptions\XrayGeodataAssetService;
 use App\Services\Subscriptions\SubscriptionUriParser;
 use App\Services\Subscriptions\XrayJsonProfileNormalizer;
@@ -86,13 +87,26 @@ class ConnectJsonBuilder implements SubscriptionBuilder
         bool $includeConfigGroup = false,
     ): SubscriptionBuildResult
     {
+        $selector = new ConfigurationSourceSelector;
         if ($customConfig->configuration_type !== 'custom') {
-            $selector = new ConfigurationSourceSelector;
             $selected = $selector->select($nodes, $customConfig);
             $nodes = array_map(fn (NormalizedNode $node): NormalizedNode => $selector->withProfileMetadata($node, $customConfig, count($selected) > 1), $selected);
         }
-        if ($customConfig->relationLoaded('outboundGroups') && $customConfig->outboundGroups->isNotEmpty()) {
-            return $this->buildGroupedCustomConfig($nodes, $customConfig, $client, $subscriptionType, $includeConfigGroup);
+        $nodes = $selector->filterProtocols($nodes, $customConfig);
+        $combined = $customConfig->configuration_type === 'external_subscription' && $customConfig->external_mode === 'combined';
+        $groups = $customConfig->relationLoaded('outboundGroups') ? $customConfig->outboundGroups : collect();
+        if (! $combined && $customConfig->configuration_type === 'external_subscription' && $groups->isNotEmpty()) {
+            return new SubscriptionBuildResult('[]', 'application/json; charset=UTF-8', 'json',
+                ['Группы балансировки доступны только при объединении подписки.']);
+        }
+
+        if ($combined || $groups->isNotEmpty()) {
+            $autoGroup = $combined && $groups->isEmpty();
+            if ($autoGroup) {
+                $groups = collect([$this->externalPool($customConfig)]);
+            }
+
+            return $this->buildGroupedCustomConfig($nodes, $customConfig, $client, $subscriptionType, $includeConfigGroup, $groups, $autoGroup);
         }
 
         $nodes = $this->filterNodesForTargets(
@@ -116,6 +130,9 @@ class ConnectJsonBuilder implements SubscriptionBuilder
             ))
             ->filter()
             ->map(fn (array $profile): array => $this->profileNormalizer->normalizeProfile($profile, $client))
+            ->filter(fn (array $profile): bool => ConfigurationProtocol::matches(
+                ConfigurationProtocol::forJsonProfile($profile), $customConfig->protocols ?? [],
+            ))
             ->values()
             ->all();
 
@@ -123,6 +140,8 @@ class ConnectJsonBuilder implements SubscriptionBuilder
             content: json_encode($profiles, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT) ?: '[]',
             contentType: 'application/json; charset=UTF-8',
             fileExtension: 'json',
+            warnings: count($profiles) !== count($nodes)
+                ? ['Некоторые узлы не удалось преобразовать в JSON с выбранными протоколами.'] : [],
         );
     }
 
@@ -137,15 +156,25 @@ class ConnectJsonBuilder implements SubscriptionBuilder
         ?string $client,
         string $subscriptionType,
         bool $includeConfigGroup,
+        Collection $groups,
+        bool $autoGroup,
     ): SubscriptionBuildResult
     {
-        $groups = $customConfig->outboundGroups->where('is_active', true)->values();
+        $strict = ($customConfig->protocols ?? []) !== []
+            || ($customConfig->configuration_type === 'external_subscription' && $customConfig->external_mode === 'combined');
+        $groups = $groups->where('is_active', true)->values();
         $groupedNodes = $this->groupedNodes($nodes, $groups);
-        $outbounds = $this->groupedOutbounds($groupedNodes, $groups);
+        $outbounds = $this->groupedOutbounds($groupedNodes, $groups, $strict);
+        if ($strict && ($outbounds === null || $outbounds === [] || ! ConfigurationProtocol::matches(
+            ConfigurationProtocol::forJsonProfile(['outbounds' => $outbounds]), $customConfig->protocols ?? [],
+        ))) {
+            return new SubscriptionBuildResult('[]', 'application/json; charset=UTF-8', 'json',
+                ['Невозможно объединить выбранные узлы: группа пуста, протокол не поддерживается, либо исходный JSON содержит сложные зависимости.']);
+        }
         [$balancers, $fallbackLoopRules, $loopbackOutbounds] = $this->groupedBalancers($groups);
         $routingRules = [
             ...$fallbackLoopRules,
-            ...$this->customRoutingBuilder->rules($customConfig->siteRoutings, $groupedNodes, $subscriptionType, $groups->pluck('tag')->all()),
+            ...$this->customRoutingBuilder->rules($customConfig->siteRoutings, $groupedNodes, $subscriptionType, $groups->pluck('tag')->all(), fallbackBalancerTag: $autoGroup ? 'external-pool' : null),
         ];
         $base = $customConfig->base_settings ?? [];
         $profile = $this->groupedProfile(
@@ -173,7 +202,21 @@ class ConnectJsonBuilder implements SubscriptionBuilder
         );
     }
 
-    private function groupedOutbounds(array $nodes, Collection $groups): array
+    private function externalPool(XrayCustomConfig $config): XrayCustomConfigOutboundGroup
+    {
+        $group = new XrayCustomConfigOutboundGroup([
+            'name' => 'Объединённая подписка',
+            'tag' => 'external-pool',
+            'strategy' => 'roundRobin',
+            'external_subscription_ids' => $config->external_subscription_ids,
+            'is_active' => true,
+        ]);
+        $group->setRelation('fallbackGroup', null);
+
+        return $group;
+    }
+
+    private function groupedOutbounds(array $nodes, Collection $groups, bool $strict = false): ?array
     {
         $outbounds = [];
 
@@ -186,10 +229,18 @@ class ConnectJsonBuilder implements SubscriptionBuilder
                 $group->proxy_ids,
             );
 
+            if ($strict && $groupNodes === []) {
+                return null;
+            }
+
             foreach ($groupNodes as $index => $node) {
-                $outbound = $this->buildOutboundForNode($node);
+                $outbound = $strict ? $this->safeGroupedOutbound($node) : $this->buildOutboundForNode($node);
 
                 if ($outbound === null) {
+                    if ($strict) {
+                        return null;
+                    }
+
                     continue;
                 }
 
@@ -199,6 +250,30 @@ class ConnectJsonBuilder implements SubscriptionBuilder
         }
 
         return $outbounds;
+    }
+
+    private function safeGroupedOutbound(NormalizedNode $node): ?array
+    {
+        $profile = $node->meta['json_profile'] ?? null;
+        if (! is_array($profile)) {
+            return $this->buildOutboundForNode($node);
+        }
+
+        $outbounds = collect($profile['outbounds'] ?? [])->filter(
+            fn ($outbound) => is_array($outbound) && is_string($outbound['protocol'] ?? null)
+                && ! in_array(ConfigurationProtocol::normalize($outbound['protocol']), ConfigurationProtocol::UTILITY, true),
+        );
+        if ($outbounds->count() !== 1 || ! empty(data_get($profile, 'routing.balancers'))
+            || collect($profile['outbounds'] ?? [])->contains('protocol', 'loopback')) {
+            return null;
+        }
+
+        $outbound = $outbounds->first();
+        if (! empty($outbound['proxySettings']) || ! empty(data_get($outbound, 'streamSettings.sockopt.dialerProxy'))) {
+            return null;
+        }
+
+        return $outbound;
     }
 
     /** @return array<int, NormalizedNode> */

@@ -26,47 +26,82 @@ class XrayCustomRoutingBuilder
         string $subscriptionType,
         ?array $groupTags = null,
         ?string $proxyTag = null,
+        ?string $fallbackBalancerTag = null,
     ): array {
         $rules = [];
         $hasCatchAll = false;
         foreach ($routings->where('is_active', true) as $routing) {
-            $mode = $routing->pivot->mode;
-            if ($mode === XrayCustomConfig::ROUTING_GROUPED && $groupTags === null) {
-                continue;
+            $resolved = $this->routingRules($routing, $nodes, $subscriptionType, $groupTags, $proxyTag, $fallbackBalancerTag);
+            if ($routing->pivot->mode !== XrayCustomConfig::ROUTING_TARGETED || $fallbackBalancerTag !== null) {
+                $hasCatchAll = $hasCatchAll || array_any($resolved, $this->isCatchAll(...));
             }
-            if ($mode === XrayCustomConfig::ROUTING_TARGETED) {
-                if ($this->matchesLegacyTargets($routing, $nodes, $subscriptionType, $groupTags !== null)) {
-                    $rules[] = XrayRuleMatchers::sort($routing->toXrayRule(
-                        $this->settings->directTag(),
-                        $this->settings->proxyTag(),
-                        $this->settings->blockTag(),
-                    ));
-                }
-
-                continue;
-            }
-
-            $siteRules = $routing->outbound === null
-                ? $routing->rules
-                : [$routing->toXrayRule('direct', 'proxy', 'block')];
-            foreach ($siteRules as $rule) {
-                $rule = $this->resolveTarget($rule, $mode, $groupTags, $proxyTag);
-                if ($rule === null) {
-                    continue;
-                }
-
-                $rule = $this->normalizeRule($rule);
-                $matchers = array_diff_key($rule, array_flip(['type', 'outboundTag', 'balancerTag']));
-                $hasCatchAll = $hasCatchAll || $matchers === ['network' => 'tcp,udp'];
-                $rules[] = $rule;
-            }
+            $rules = [...$rules, ...$resolved];
         }
 
         if ($groupTags !== null && ! $hasCatchAll) {
-            $rules[] = ['type' => 'field', 'network' => 'tcp,udp', 'outboundTag' => $this->settings->directTag()];
+            $rules[] = ['type' => 'field', 'network' => 'tcp,udp', ...($fallbackBalancerTag !== null
+                ? ['balancerTag' => $fallbackBalancerTag]
+                : ['outboundTag' => $this->settings->directTag()])];
         }
 
         return $rules;
+    }
+
+    private function routingRules(
+        XrayRouting $routing,
+        array $nodes,
+        string $subscriptionType,
+        ?array $groupTags,
+        ?string $proxyTag,
+        ?string $fallbackBalancerTag,
+    ): array {
+        $mode = $routing->pivot->mode;
+        if ($mode === XrayCustomConfig::ROUTING_GROUPED && $groupTags === null) {
+            return [];
+        }
+
+        if ($mode === XrayCustomConfig::ROUTING_TARGETED) {
+            return $this->matchesLegacyTargets($routing, $nodes, $subscriptionType, $groupTags !== null)
+                ? [$this->legacyRule($routing, $fallbackBalancerTag)]
+                : [];
+        }
+
+        $siteRules = $routing->outbound === null
+            ? $routing->rules
+            : [$routing->toXrayRule('direct', 'proxy', 'block')];
+        $rules = [];
+        foreach ($siteRules as $rule) {
+            $resolved = $this->resolveTarget($rule, $mode, $groupTags, $proxyTag);
+            if ($resolved !== null) {
+                $rules[] = $this->normalizeRule($resolved);
+            }
+        }
+
+        return $rules;
+    }
+
+    private function legacyRule(XrayRouting $routing, ?string $fallbackBalancerTag): array
+    {
+        $rule = XrayRuleMatchers::sort($routing->toXrayRule(
+            $this->settings->directTag(),
+            $this->settings->proxyTag(),
+            $this->settings->blockTag(),
+        ));
+        if ($fallbackBalancerTag === null) {
+            return $rule;
+        }
+
+        if (($rule['outboundTag'] ?? null) === $this->settings->proxyTag()) {
+            unset($rule['outboundTag']);
+            $rule['balancerTag'] = $fallbackBalancerTag;
+        }
+
+        return $this->normalizeRule($rule);
+    }
+
+    private function isCatchAll(array $rule): bool
+    {
+        return array_diff_key($rule, array_flip(['type', 'outboundTag', 'balancerTag'])) === ['network' => 'tcp,udp'];
     }
 
     private function matchesLegacyTargets(XrayRouting $routing, array $nodes, string $subscriptionType, bool $grouped): bool

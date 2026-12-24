@@ -18,6 +18,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Bus;
+use Inertia\Response;
 use RuntimeException;
 
 class VlessExternalSubscriptionController extends Controller
@@ -40,9 +41,9 @@ class VlessExternalSubscriptionController extends Controller
         ]);
     }
 
-    public function create()
+    public function create(Request $request): Response|JsonResponse
     {
-        return $this->inertia('VlessExternalSubscriptions/Form', [
+        $props = [
             'mode' => 'create',
             'method' => 'post',
             'submit_url' => route('vless-external-subscriptions.store'),
@@ -52,10 +53,14 @@ class VlessExternalSubscriptionController extends Controller
             'source_formats' => $this->sourceFormats(),
             'geodata' => $this->geodataOptions(),
             'groups' => $this->groupOptions(),
-        ]);
+        ];
+
+        return $request->wantsJson()
+            ? response()->json($props)
+            : $this->inertia('VlessExternalSubscriptions/Form', $props);
     }
 
-    public function store(StoreVlessExternalSubscriptionRequest $request): RedirectResponse
+    public function store(StoreVlessExternalSubscriptionRequest $request): RedirectResponse|JsonResponse
     {
         $data = $request->toDto();
         $subscription = VlessExternalSubscription::query()->create([
@@ -70,6 +75,18 @@ class VlessExternalSubscriptionController extends Controller
             $this->syncService->sync($subscription);
         } catch (RuntimeException $exception) {
             $this->syncService->failSync($subscription, $exception->getMessage());
+        }
+
+        if ($request->wantsJson()) {
+            return response()->json([
+                'id' => (int) $subscription->id,
+                'name' => (string) $subscription->name,
+                'syncError' => match (true) {
+                    filled($subscription->last_sync_error) => 'Внешняя подписка создана, но не удалось синхронизировать конфиги. Проверьте источник.',
+                    ! $subscription->configs()->exists() => 'Внешняя подписка создана, но не содержит конфигов. Проверьте источник или фильтры.',
+                    default => null,
+                },
+            ], 201);
         }
 
         return redirect()->route('vless-external-subscriptions.edit', $subscription)

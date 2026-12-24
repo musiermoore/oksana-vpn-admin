@@ -15,6 +15,8 @@ class XrayCustomConfig extends Model
 {
     public const TYPES = ['inbound', 'custom', 'proxy', 'external_subscription'];
 
+    public const EXTERNAL_MODES = ['per_node', 'combined'];
+
     public const FORMATS = ['json', 'uri'];
 
     protected $attributes = [
@@ -22,6 +24,8 @@ class XrayCustomConfig extends Model
         'output_format' => 'json',
         'preserve_source_json' => false,
         'include_in_legacy' => true,
+        'external_mode' => 'per_node',
+        'protocols' => '[]',
     ];
 
     public const ROUTING_TARGETED = 'targeted';
@@ -34,7 +38,7 @@ class XrayCustomConfig extends Model
         'name', 'slug', 'description', 'subtitle', 'dns_settings_id', 'geodata_id',
         'xray_inbound_ids', 'external_subscription_config_ids', 'external_subscription_ids', 'proxy_ids',
         'base_settings', 'is_active', 'is_public', 'is_free', 'sort_order',
-        'configuration_type', 'output_format', 'preserve_source_json', 'include_in_legacy',
+        'configuration_type', 'output_format', 'preserve_source_json', 'include_in_legacy', 'external_mode', 'protocols',
     ];
 
     protected function casts(): array
@@ -45,6 +49,7 @@ class XrayCustomConfig extends Model
             'external_subscription_ids' => 'array',
             'proxy_ids' => 'array',
             'base_settings' => 'array',
+            'protocols' => 'array',
             'preserve_source_json' => 'boolean',
             'include_in_legacy' => 'boolean',
             'is_active' => 'boolean',

@@ -34,7 +34,7 @@ class VlessExternalSubscriptionSyncService
     ) {}
 
     /**
-     * @return array{full: array<int, array<string, mixed>>, filtered: array<int, array<string, mixed>>}
+     * @return array{full: array<int, array<string, mixed>>, filtered: array<int, array<string, mixed>>, source: array, skipped: array}
      */
     public function preview(array $attributes): array
     {
@@ -154,7 +154,7 @@ class VlessExternalSubscriptionSyncService
     }
 
     /**
-     * @return array{full: array<int, array<string, mixed>>, filtered: array<int, array<string, mixed>>}
+     * @return array{full: array<int, array<string, mixed>>, filtered: array<int, array<string, mixed>>, source: array, skipped: array}
      */
     private function collectConfigs(
         string $type,
@@ -165,18 +165,15 @@ class VlessExternalSubscriptionSyncService
     ): array {
         $resolvedSourceUrl = $this->sourceUrlResolver->resolve($sourceUrl, $sourceFormat);
 
+        $diagnostics = new ExternalSubscriptionPullDiagnostics;
         $lines = match ($type) {
-            VlessExternalSubscription::TYPE_SUBSCRIPTION => $this->parseSubscriptionConfigs($resolvedSourceUrl),
-            VlessExternalSubscription::TYPE_DIRECT => [['url' => trim($resolvedSourceUrl), 'json' => null]],
+            VlessExternalSubscription::TYPE_SUBSCRIPTION => $this->parseSubscriptionConfigs($resolvedSourceUrl, $diagnostics),
+            VlessExternalSubscription::TYPE_DIRECT => [['url' => trim($resolvedSourceUrl), 'json' => null, 'position' => 1]],
             default => throw new RuntimeException('Неизвестный тип внешней подписки.'),
         };
 
         $full = collect($lines)
-            ->map(fn (array $line, int $index) => $this->mapLine(
-                (string) $line['url'],
-                $index,
-                is_array($line['json'] ?? null) ? $line['json'] : null,
-            ))
+            ->map(fn (array $line, int $index) => $this->mapCandidate($line, $index, $diagnostics))
             ->filter()
             ->values();
 
@@ -207,45 +204,89 @@ class VlessExternalSubscriptionSyncService
         return [
             'full' => $full->all(),
             'filtered' => $filtered->all(),
+            ...$diagnostics->summary($full->count()),
         ];
     }
 
-    /**
-     * @return array<int, array{url: string, json: array<string, mixed>|null}>
-     */
-    private function parseSubscriptionConfigs(string $url): array
+    /** @return list<array{url: string, json: array|null, position: int}> */
+    private function parseSubscriptionConfigs(string $url, ExternalSubscriptionPullDiagnostics $diagnostics): array
     {
         $response = Http::withHeaders(ExternalSubscriptionPullHeaders::HEADERS)
             ->timeout(20)
             ->get(ExternalSubscriptionPullHeaders::urlWithHwid($url));
 
+        if ($response->status() === 304) {
+            throw new ExternalSubscriptionNotModified;
+        }
+
         if (! $response->successful()) {
             throw new RuntimeException('Не удалось загрузить внешнюю подписку.');
         }
 
+        $diagnostics->httpStatus = $response->status();
         $body = trim((string) $response->body());
+        $decoded = base64_decode(preg_replace('/\s+/', '', $body) ?: '', true);
+        $base64 = is_string($decoded) && $this->looksLikeSubscriptionContent($decoded);
+        $content = $base64 ? trim($decoded) : $body;
+        $profiles = json_decode($content, true);
+        $diagnostics->format = ($base64 ? 'base64_' : '').(is_array($profiles) ? 'json' : 'uri');
 
-        if ($body === '') {
+        if (is_array($profiles)) {
+            return $this->parseJsonProfiles(str_starts_with($content, '{') ? [$profiles] : $profiles, $diagnostics);
+        }
+
+        if (str_starts_with($content, '{') || str_starts_with($content, '[')) {
+            $diagnostics->format = ($base64 ? 'base64_' : '').'json';
+            $diagnostics->skipJson(null, 1, 'invalid_json');
+
             return [];
         }
 
-        $decoded = base64_decode(preg_replace('/\s+/', '', $body) ?: '', true);
-        $content = $decoded !== false && $this->containsSupportedSubscriptionContent($decoded)
-            ? $decoded
-            : $body;
+        return $this->parseUriLines($content, $diagnostics);
+    }
 
-        $jsonConfigs = $this->parseJsonProfiles($content);
+    private function looksLikeSubscriptionContent(string $content): bool
+    {
+        return is_array(json_decode($content, true))
+            || preg_match('/^[ \t]*[a-z][a-z0-9+.-]*:\/\//im', $content) === 1;
+    }
 
-        if ($jsonConfigs !== []) {
-            return $jsonConfigs;
+    /** @return list<array{url: string, json: null, position: int}> */
+    private function parseUriLines(string $content, ExternalSubscriptionPullDiagnostics $diagnostics): array
+    {
+        $lines = [];
+        $position = 0;
+        foreach (preg_split('/\r\n|\r|\n/', $content) ?: [] as $line) {
+            $line = trim($line);
+            if ($line === '') {
+                continue;
+            }
+            $position++;
+            if (! $this->isSupportedSubscriptionLink($line)) {
+                $diagnostics->skipUri($line, $position, str_contains($line, '://') ? 'unsupported_protocol' : 'invalid_uri');
+
+                continue;
+            }
+            $lines[] = ['url' => $line, 'json' => null, 'position' => $position];
         }
 
-        return collect(preg_split('/\r\n|\r|\n/', $content) ?: [])
-            ->map(fn (string $line) => trim($line))
-            ->filter(fn (string $line) => $line !== '' && $this->isSupportedSubscriptionLink($line))
-            ->map(fn (string $line) => ['url' => $line, 'json' => null])
-            ->values()
-            ->all();
+        return $lines;
+    }
+
+    /** @return array<string, mixed>|null */
+    private function mapCandidate(array $line, int $index, ExternalSubscriptionPullDiagnostics $diagnostics): ?array
+    {
+        $json = $line['json'];
+        $mapped = $this->mapLine($line['url'], $index, $json);
+        if ($mapped === null) {
+            if (is_array($json)) {
+                $diagnostics->skipJson($json, $line['position'], 'invalid_json_profile');
+            } else {
+                $diagnostics->skipUri($line['url'], $line['position'], 'invalid_uri');
+            }
+        }
+
+        return $mapped;
     }
 
     /**
@@ -286,56 +327,36 @@ class VlessExternalSubscriptionSyncService
         );
     }
 
-    private function containsSupportedConfig(string $content): bool
+    /** @return list<array{url: string, json: array, position: int}> */
+    private function parseJsonProfiles(array $profiles, ExternalSubscriptionPullDiagnostics $diagnostics): array
     {
-        return collect(preg_split('/\r\n|\r|\n/', $content) ?: [])
-            ->contains(fn (string $line) => $this->isSupportedSubscriptionLink(trim($line)));
+        $lines = [];
+        foreach ($profiles as $index => $profile) {
+            $position = $index + 1;
+            $uri = $this->tryBuildProfileUri($profile);
+            if (! is_string($uri) || $uri === '') {
+                $diagnostics->skipJson($profile, $position, 'invalid_json_profile');
+
+                continue;
+            }
+            $lines[] = ['url' => $uri, 'json' => $profile, 'position' => $position];
+        }
+
+        return $lines;
     }
 
-    private function containsSupportedSubscriptionContent(string $content): bool
+    private function tryBuildProfileUri(mixed $profile): ?string
     {
-        return $this->containsSupportedConfig($content) || $this->parseJsonProfiles($content) !== [];
-    }
+        if (! is_array($profile)) {
+            return null;
+        }
 
-    /**
-     * @return array<int, array{url: string, json: array<string, mixed>|null}>
-     */
-    private function parseJsonProfiles(string $content): array
-    {
         try {
-            $decoded = json_decode($content, true, 512, JSON_THROW_ON_ERROR);
-        } catch (\JsonException $exception) {
-            report($exception);
-
-            return [];
+            return $this->buildUriFromJsonProfile($profile);
+        } catch (\TypeError|\ValueError|\ErrorException) {
+            // Ill-typed provider fields are reported as a skipped profile without logging credentials.
+            return null;
         }
-
-        if (! is_array($decoded)) {
-            return [];
-        }
-
-        $profiles = array_is_list($decoded) ? $decoded : [$decoded];
-
-        return collect($profiles)
-            ->map(function (mixed $profile): ?array {
-                if (! is_array($profile)) {
-                    return null;
-                }
-
-                $uri = $this->buildUriFromJsonProfile($profile);
-
-                if (! is_string($uri) || $uri === '') {
-                    return null;
-                }
-
-                return [
-                    'url' => $uri,
-                    'json' => $profile,
-                ];
-            })
-            ->filter()
-            ->values()
-            ->all();
     }
 
     private function buildUriFromJsonProfile(array $profile): ?string

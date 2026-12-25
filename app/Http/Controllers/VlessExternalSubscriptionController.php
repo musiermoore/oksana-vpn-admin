@@ -13,6 +13,7 @@ use App\Models\ConfigGroup;
 use App\Models\VlessExternalSubscription;
 use App\Models\XrayRoutingGeodata;
 use App\Services\ConfigGroupAssignmentService;
+use App\Services\ExternalSubscriptions\ExternalSubscriptionNotModified;
 use App\Services\ExternalSubscriptions\VlessExternalSubscriptionSyncService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -137,7 +138,11 @@ class VlessExternalSubscriptionController extends Controller
 
     public function preview(StoreVlessExternalSubscriptionRequest $request): JsonResponse
     {
-        return response()->json($this->syncService->preview($request->toDto()->toModelAttributes()));
+        try {
+            return response()->json($this->syncService->preview($request->toDto()->toModelAttributes()));
+        } catch (ExternalSubscriptionNotModified $exception) {
+            return response()->json(['message' => $exception->getMessage()], 422);
+        }
     }
 
     public function sync(VlessExternalSubscription $vlessExternalSubscription): RedirectResponse

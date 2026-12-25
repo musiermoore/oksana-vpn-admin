@@ -48,6 +48,13 @@ const preview = ref(null);
 const previewError = ref('');
 const previewLoading = ref(false);
 const regexHelpOpen = ref(false);
+const skipReasons = {
+    unsupported_protocol: 'Протокол не поддерживается при загрузке подписки',
+    invalid_uri: 'Не удалось распознать или разобрать ссылку',
+    invalid_json_profile: 'JSON-профиль не удалось преобразовать в поддерживаемую ссылку',
+    invalid_json: 'Некорректный JSON в ответе источника',
+};
+const sourceFormats = { uri: 'URI', json: 'JSON', base64_uri: 'Base64 / URI', base64_json: 'Base64 / JSON' };
 const typeOptions = props.types;
 const sourceFormatOptions = props.source_formats;
 const geodataOptions = props.geodata;
@@ -238,24 +245,37 @@ const loadPreview = async () => {
         <p class="field-error">{{ previewError }}</p>
     </section>
 
-    <section v-if="preview" class="grid grid--two">
-        <div class="page-card stack">
+    <section v-if="preview" class="grid grid--two subscription-preview">
+        <div class="page-card subscription-preview__column">
             <h2>Полный список</h2>
+            <p v-if="preview.source" class="subscription-preview__summary">
+                Получено: {{ preview.source.candidates }} · {{ sourceFormats[preview.source.format] || preview.source.format }}<template v-if="preview.source.http_status"> · HTTP {{ preview.source.http_status }}</template>
+            </p>
             <p>Найдено: {{ preview.full?.length ?? 0 }}</p>
-            <ul class="stack">
-                <li v-for="item in preview.full" :key="item.config_key">
+            <ul class="subscription-preview__list">
+                <li v-for="(item, index) in preview.full" :key="`${item.config_key}-${index}`">
                     <strong>{{ item.name }}</strong>
                     <div>{{ item.protocol || 'неизвестный протокол' }}</div>
                     <GeodataDetails :geodata="item.json?.geodata" />
                 </li>
             </ul>
+            <div v-if="preview.skipped?.length" class="subscription-preview__skipped">
+                <h3>Пропущенные конфиги ({{ preview.skipped.length }})</h3>
+                <ul class="subscription-preview__list">
+                    <li v-for="item in preview.skipped" :key="item.position">
+                        <strong>№{{ item.position }}<template v-if="item.name"> · {{ item.name }}</template></strong>
+                        <small v-if="item.protocol">{{ item.protocol }}</small>
+                        <small class="field-error">{{ skipReasons[item.reason] || item.reason }}</small>
+                    </li>
+                </ul>
+            </div>
         </div>
 
-        <div class="page-card stack">
+        <div class="page-card subscription-preview__column">
             <h2>Отфильтрованный список</h2>
             <p>Найдено: {{ preview.filtered?.length ?? 0 }}</p>
-            <ul class="stack">
-                <li v-for="item in preview.filtered" :key="item.config_key">
+            <ul class="subscription-preview__list">
+                <li v-for="(item, index) in preview.filtered" :key="`${item.config_key}-${index}`">
                     <strong>{{ item.name }}</strong>
                     <div>{{ item.protocol || 'неизвестный протокол' }}</div>
                     <GeodataDetails :geodata="item.json?.geodata" />
@@ -264,9 +284,9 @@ const loadPreview = async () => {
         </div>
     </section>
 
-    <section v-if="subscription?.configs?.length" class="page-card stack">
+    <section v-if="subscription?.configs?.length" class="page-card subscription-preview__column">
         <h2>Синхронизированные конфиги</h2>
-        <ul class="stack">
+        <ul class="subscription-preview__list">
             <li v-for="item in subscription.configs" :key="item.id">
                 <strong>{{ item.name }}</strong>
                 <div>{{ item.protocol || 'неизвестный протокол' }}</div>
@@ -277,6 +297,49 @@ const loadPreview = async () => {
 </template>
 
 <style scoped>
+.subscription-preview {
+    align-items: start;
+}
+
+.subscription-preview__column,
+.subscription-preview__skipped,
+.subscription-preview__list,
+.subscription-preview__list > li {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    min-width: 0;
+    gap: 8px;
+}
+
+.subscription-preview__column h2,
+.subscription-preview__column h3,
+.subscription-preview__column p {
+    margin: 0;
+}
+
+.subscription-preview__summary {
+    font-size: 0.9rem;
+}
+
+.subscription-preview__list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+}
+
+.subscription-preview__list > li {
+    gap: 2px;
+    padding: 8px 0;
+    border-top: 1px solid var(--border);
+    overflow-wrap: anywhere;
+}
+
+.subscription-preview__skipped {
+    margin-top: 8px;
+}
+
 .regex-pattern-field {
     grid-column: 1 / -1;
 }

@@ -46,12 +46,16 @@ final class SubscriptionType extends Model
         'requires_user_token',
         'free_source_user_id',
         'show_expired_placeholder',
+        'health_tests',
+        'health_overrides',
     ];
 
     protected function casts(): array
     {
         return [
             'is_active' => 'boolean',
+            'health_tests' => 'array',
+            'health_overrides' => 'array',
             'requires_user_token' => 'boolean',
             'show_expired_placeholder' => 'boolean',
             'is_system' => 'boolean',

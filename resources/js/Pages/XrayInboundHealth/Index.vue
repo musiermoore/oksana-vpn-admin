@@ -1,400 +1,170 @@
 <script setup>
 import { computed, onUnmounted, ref } from 'vue';
-import { Head, router } from '@inertiajs/vue3';
+import { Head, router, useForm } from '@inertiajs/vue3';
 import AppLayout from '../../Layouts/AppLayout.vue';
 import AppPageHeader from '../../Shared/AppPageHeader.vue';
 import AppButton from '../../Shared/Admin/AppButton.vue';
+import AppInput from '../../Shared/Admin/AppInput.vue';
+import AppSelect from '../../Shared/Admin/AppSelect.vue';
 
 defineOptions({ layout: AppLayout });
-
 const props = defineProps({
-    inbounds: { type: Array, default: () => [] },
-    profiles: { type: Array, default: () => [] },
-    technicalUser: { type: Object, default: null },
+    subscriptions: { type: Array, default: () => [] },
     healthChecksEnabled: { type: Boolean, default: true },
-    profileSummary: {
-        type: Object,
-        default: () => ({ total: 0, healthy: 0, warning: 0, unhealthy: 0, unsupported: 0, unknown: 0 }),
-    },
-    profileFlowSummary: {
-        type: Object,
-        default: () => ({ connect: 0, connectV2: 0 }),
-    },
-    summary: {
-        type: Object,
-        default: () => ({ total: 0, healthy: 0, warning: 0, unhealthy: 0, unsupported: 0, unknown: 0 }),
-    },
-    globalJsonSettings: {
-        type: Object,
-        default: () => ({ active: 0, applied_name: null }),
-    },
 });
 
+const activeEditor = ref(null);
+const form = useForm({ profile_key: null, tests: [], inherit: false });
 const refreshTimer = ref(null);
-const refreshAttempts = ref(0);
-
-const statusLabel = (status) => ({
-    healthy: 'Доступен',
-    warning: 'Есть проблемы',
-    unhealthy: 'Недоступен',
-    unsupported: 'Не поддерживается',
-    pending: 'В очереди',
-    unknown: 'Не проверялся',
-    included: 'Включён',
-    hidden: 'Скрыт настройками узла',
-    'no-config': 'Нет активного тестового клиента',
-}[status] ?? status);
-
-const statusClass = (status) => `health-status health-status--${status}`;
-
-const matrixStatuses = ['unhealthy', 'warning', 'pending', 'healthy', 'unsupported', 'unknown'];
-const matrixStatus = (statuses) => matrixStatuses.find((status) => statuses.includes(status)) ?? 'unknown';
-const matrixTooltip = (row, column) => {
-    const checks = row.checks[column];
-    const services = new Map();
-    checks.forEach((check) => Object.entries(check.results || {}).forEach(([name, result]) => {
-        if (typeof result?.ok !== 'boolean') return;
-        const previous = services.get(name);
-        services.set(name, {
-            ok: previous ? previous.ok && result.ok : result.ok,
-            error: result.error || previous?.error || '',
-        });
-    }));
-
-    const passed = [...services].filter(([, result]) => result.ok).map(([name]) => name);
-    const failed = [...services].filter(([, result]) => !result.ok).map(([name, result]) => (
-        result.error ? `${name} (${result.error})` : name
-    ));
-    const lines = [`Состояние: ${statusLabel(matrixStatus(checks.map((check) => check.status)))}`];
-    if (passed.length) lines.push(`Прошли: ${passed.join(', ')}`);
-    if (failed.length) lines.push(`Не прошли: ${failed.join(', ')}`);
-    if (!passed.length && !failed.length) lines.push('Нет результатов по отдельным сервисам');
-    return lines.join('\n');
+let refreshAttempts = 0;
+const icon = (status) => ({ healthy: '✅', warning: '⚠️', unhealthy: '❌', pending: '⏳', unsupported: '➖', unknown: '—' }[status] ?? '—');
+const label = (status) => ({ healthy: 'Пройдено', warning: 'Частично', unhealthy: 'Ошибка', pending: 'В очереди', unsupported: 'Не поддерживается', unknown: 'Не проверялся' }[status] ?? status);
+const expectationOptions = [{ value: 'open', label: 'Открывается' }, { value: 'blocked', label: 'Не открывается' }, { value: 'direct', label: 'Открывается напрямую' }];
+const expectationLabel = (value) => ({ open: 'Открывается', blocked: 'Не открывается', direct: 'Открывается напрямую' }[value] ?? value);
+const healthyCount = (profiles) => profiles.filter((profile) => profile.status === 'healthy').length;
+const groups = (profiles) => {
+    const grouped = new Map();
+    profiles.forEach((profile) => {
+        if (!grouped.has(profile.group)) grouped.set(profile.group, []);
+        grouped.get(profile.group).push(profile);
+    });
+    return [...grouped].map(([name, profiles]) => ({ name, profiles }));
 };
-const matrixRows = computed(() => {
-    const rows = new Map();
-    const ensureRow = (name) => {
-        const label = String(name || 'Неизвестный узел').split(' • ')[0].trim();
-        if (!rows.has(label)) rows.set(label, {
-            name: label,
-            checks: { direct: [], connect: [], connectV2: [], external: [], custom: [] },
-        });
-        return rows.get(label);
-    };
-
-    props.inbounds.forEach((inbound) => {
-        const row = ensureRow(inbound.server);
-        row.checks.direct.push({ status: inbound.status, results: inbound.results });
+const groupIcon = (profiles) => healthyCount(profiles) === profiles.length ? '✅'
+    : profiles.every((profile) => profile.status === 'unhealthy') ? '❌' : '⚠️';
+const total = computed(() => props.subscriptions.flatMap((subscription) => subscription.profiles));
+const formatDate = (value) => value ? new Intl.DateTimeFormat('ru-RU', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value)) : '—';
+const cloneTests = (tests) => tests.map((test) => ({ ...test }));
+const startEdit = (subscription, profile = null) => {
+    activeEditor.value = { typeId: subscription.id, name: profile?.name ?? subscription.name, key: profile?.key ?? null };
+    form.clearErrors();
+    form.profile_key = profile?.key ?? null;
+    form.tests = cloneTests(profile ? subscription.overrides[profile.key] ?? subscription.tests : subscription.tests);
+    form.inherit = false;
+};
+const save = (inherit = false) => {
+    form.inherit = inherit;
+    form.put(`/xray-inbound-health/subscriptions/${activeEditor.value.typeId}/tests`, {
+        preserveScroll: true,
+        onSuccess: () => { activeEditor.value = null; },
     });
-    props.profiles.forEach((profile) => {
-        const row = ensureRow(profile.name);
-        const column = ({
-            connect: 'connect',
-            'connect-v2': 'connectV2',
-            external: 'external',
-            'external-source': 'external',
-            'xray-custom': 'custom',
-        })[profile.flow];
-        if (column) row.checks[column].push({ status: profile.status, results: profile.results });
-    });
-
-    return [...rows.values()].map((row) => Object.fromEntries([
-        ['name', row.name],
-        ['checks', row.checks],
-        ...Object.keys(row.checks).map((column) => [column, matrixStatus(row.checks[column].map((check) => check.status))]),
-    ]));
-});
-
-const matrixEmoji = (status) => ({
-    healthy: '✅', warning: '⚠️', unhealthy: '❌', pending: '⏳', unsupported: '➖', unknown: '—',
-}[status] ?? '—');
-
-const flowLabel = (flow) => ({
-    connect: '/connect',
-    'connect-v2': '/connect-v2',
-    external: 'Внешняя подписка',
-    'external-source': 'Синхронизация внешнего источника',
-    'xray-custom': 'Пользовательская подписка Xray',
-}[flow] ?? flow);
-
-const formatDate = (value) => value
-    ? new Intl.DateTimeFormat('ru-RU', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value))
-    : '—';
-
+};
 const refreshResults = () => {
-    router.reload({ only: ['inbounds', 'summary', 'profiles', 'profileSummary', 'profileFlowSummary', 'globalJsonSettings'], preserveScroll: true });
-    refreshAttempts.value += 1;
-
-    if (refreshAttempts.value < 12) {
-        refreshTimer.value = window.setTimeout(refreshResults, 5000);
-    }
+    router.reload({ only: ['subscriptions'], preserveScroll: true });
+    if (++refreshAttempts < 60) refreshTimer.value = window.setTimeout(refreshResults, 5000);
 };
-
 const runChecks = () => router.post('/xray-inbound-health/run', {}, {
     preserveScroll: true,
     onSuccess: () => {
         window.clearTimeout(refreshTimer.value);
-        refreshAttempts.value = 0;
+        refreshAttempts = 0;
         refreshTimer.value = window.setTimeout(refreshResults, 5000);
     },
 });
-
-const sendTelegramSummary = () => router.post('/xray-inbound-health/telegram-summary', {}, {
-    preserveScroll: true,
-});
-
-const toggleHealthChecks = () => router.put('/xray-inbound-health/settings', {
-    is_enabled: !props.healthChecksEnabled,
-}, { preserveScroll: true });
-
+const sendSummary = () => router.post('/xray-inbound-health/telegram-summary', {}, { preserveScroll: true });
+const toggleChecks = () => router.put('/xray-inbound-health/settings', { is_enabled: !props.healthChecksEnabled }, { preserveScroll: true });
 onUnmounted(() => window.clearTimeout(refreshTimer.value));
 </script>
 
 <template>
-    <Head title="Проверка узлов Xray" />
-
-    <main class="page-stack inbound-health-page">
-        <AppPageHeader
-            eyebrow="Диагностика сети"
-            title="Проверка узлов Xray"
-            :description="`Проверка входящих узлов выполняется напрямую, без правил маршрутизации приложения. Также проверяются профили подписок и доступность Discord, Telegram, Google, ChatGPT и YouTube. ${props.globalJsonSettings.applied_name ? `Последняя активная общая настройка JSON: ${props.globalJsonSettings.applied_name}.` : 'Общие настройки JSON не применяются.'}`"
-            :stats="[
-                { label: 'Активные узлы', value: summary.total },
-                { label: 'Доступны', value: summary.healthy },
-                { label: 'Есть проблемы', value: summary.warning },
-                { label: 'Недоступны', value: summary.unhealthy },
-                { label: 'Не поддерживаются', value: summary.unsupported },
-                { label: 'Не проверялись', value: summary.unknown },
-                { label: 'Активные общие настройки JSON', value: props.globalJsonSettings.active },
-            ]"
-        >
+    <Head title="Проверка подписок" />
+    <main class="page-stack">
+        <AppPageHeader eyebrow="Диагностика сети" title="Проверка подписок"
+            description="Проверяются только итоговые профили активных подписок с их правилами маршрутизации."
+            :stats="[{ label: 'Подписки', value: subscriptions.length }, { label: 'Профили', value: total.length }, { label: 'Пройдено', value: healthyCount(total) }]">
             <template #actions>
-                <AppButton variant="secondary" type="button" @click="sendTelegramSummary">
-                    Отправить сводку в Telegram
-                </AppButton>
-                <AppButton variant="secondary" type="button" @click="toggleHealthChecks">
-                    {{ healthChecksEnabled ? 'Приостановить проверки' : 'Возобновить проверки' }}
-                </AppButton>
+                <AppButton variant="secondary" type="button" @click="sendSummary">Сводка в Telegram</AppButton>
+                <AppButton variant="secondary" type="button" @click="toggleChecks">{{ healthChecksEnabled ? 'Приостановить' : 'Возобновить' }}</AppButton>
                 <AppButton type="button" :disabled="!healthChecksEnabled" @click="runChecks">Запустить проверку</AppButton>
             </template>
         </AppPageHeader>
-
-        <section class="panel-card health-check-setting" :class="{ 'health-check-setting--disabled': !healthChecksEnabled }">
-            <strong>{{ healthChecksEnabled ? 'Проверки включены' : 'Проверки приостановлены' }}</strong>
-            <p>{{ healthChecksEnabled ? 'Проверки выполняются по расписанию и вручную.' : 'Плановые проверки приостановлены. Ранее полученные результаты сохранены.' }}</p>
-        </section>
-
-        <section class="panel-card">
-            <header class="profile-health-header">
+        <p v-if="!healthChecksEnabled" class="muted">Проверки приостановлены. Результаты сохранены.</p>
+        <section v-if="!subscriptions.length" class="panel-card health-section">Нет активных подписок.</section>
+        <section v-for="subscription in subscriptions" :key="subscription.id" class="panel-card health-section">
+            <header class="health-header">
                 <div>
-                    <h2>Сводка по узлам</h2>
-                    <p>✅ доступен · ⚠️ нестабильно · ❌ ошибка · ➖ не поддерживается</p>
+                    <h2>{{ subscription.name }} <small>{{ healthyCount(subscription.profiles) }}/{{ subscription.profiles.length }}</small></h2>
+                    <p class="muted">{{ subscription.tests.length }} тестов по умолчанию · {{ Object.keys(subscription.overrides).length }} переопределений</p>
                 </div>
+                <AppButton variant="secondary" type="button" @click="startEdit(subscription)">Тесты подписки</AppButton>
             </header>
-            <div v-if="!matrixRows.length" class="empty-state">
-                <strong>Проверок пока нет</strong>
+            <div class="test-list">
+                <span v-for="(test, index) in subscription.tests" :key="index">{{ test.name }}: {{ expectationLabel(test.expectation) }}</span>
             </div>
-            <div v-else class="table-scroll">
-                <table class="data-table inbound-health-table health-matrix">
-                    <thead><tr><th>Имя</th><th>Direct</th><th>/connect</th><th>/connect-v2</th><th>Внешние</th><th>Custom config</th></tr></thead>
-                    <tbody>
-                        <tr v-for="row in matrixRows" :key="row.name">
-                            <th scope="row">{{ row.name }}</th>
-                            <td v-for="column in ['direct', 'connect', 'connectV2', 'external', 'custom']" :key="column" :title="matrixTooltip(row, column)">{{ matrixEmoji(row[column]) }}</td>
-                        </tr>
-                    </tbody>
-                </table>
-            </div>
-        </section>
-
-        <details class="health-details">
-            <summary>Подробные результаты по узлам и профилям</summary>
-        <section class="panel-card">
-            <header class="profile-health-header">
-                <div>
-                    <h2>Входящие узлы</h2>
-                    <p>Для проверки используется технический клиент, правила маршрутизации приложения обходятся.</p>
+            <p v-if="subscription.issue" class="muted">{{ subscription.issue.error }}</p>
+            <p v-else-if="!subscription.profiles.length" class="muted">Запустите проверку, чтобы получить итоговые профили.</p>
+            <template v-for="group in groups(subscription.profiles)" :key="group.name">
+                <details class="health-group">
+                    <summary>{{ groupIcon(group.profiles) }} {{ group.name }} <strong>{{ healthyCount(group.profiles) }}/{{ group.profiles.length }}</strong></summary>
+                    <div class="table-scroll">
+                        <table class="data-table">
+                            <thead><tr><th>Конфигурация</th><th>Состояние / тесты</th><th>Проверено</th><th>Настройки</th></tr></thead>
+                            <tbody>
+                                <tr v-for="profile in group.profiles" :key="profile.key">
+                                    <td>{{ profile.name }}</td>
+                                    <td>
+                                        {{ icon(profile.status) }} {{ label(profile.status) }}
+                                        <p v-if="profile.error" class="muted">{{ profile.error }}</p>
+                                        <div v-if="Object.keys(profile.results).length" class="test-list">
+                                            <span v-for="(result, key) in profile.results" :key="key" :title="result.error || result.outbound || ''">
+                                                {{ result.ok ? '✅' : '❌' }} {{ result.name || key }} · {{ expectationLabel(result.expectation) }}<template v-if="result.status"> · {{ result.status }}</template>
+                                            </span>
+                                        </div>
+                                    </td>
+                                    <td>{{ formatDate(profile.checked_at) }}</td>
+                                    <td><AppButton variant="secondary" type="button" @click="startEdit(subscription, profile)">{{ subscription.overrides[profile.key] ? 'Свои тесты' : 'Как в подписке' }}</AppButton></td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </details>
+            </template>
+            <form v-if="activeEditor?.typeId === subscription.id" class="health-editor" @submit.prevent="save()">
+                <h3>Тесты: {{ activeEditor.name }}</h3>
+                <p class="muted">HTTPS-проверки. «Напрямую» означает успешный запрос через профиль с подтверждённым выходом freedom, без обхода профиля. Ожидаемая недоступность без подтверждённого blackhole требует хотя бы одного успешного контрольного теста.</p>
+                <div v-for="(test, index) in form.tests" :key="index" class="test-row">
+                    <label>Название<AppInput v-model="test.name" required maxlength="60" placeholder="Telegram" /></label>
+                    <label>Адрес<AppInput v-model="test.url" required type="url" placeholder="https://telegram.org/" /></label>
+                    <label>Ожидание<AppSelect v-model="test.expectation" :options="expectationOptions" /></label>
+                    <AppButton variant="secondary" type="button" :disabled="form.tests.length <= 1" @click="form.tests.splice(index, 1)">Удалить</AppButton>
                 </div>
-            </header>
-            <div v-if="!props.inbounds.length" class="empty-state">
-                <strong>Нет активных входящих узлов</strong>
-                <p>Здесь появятся активные узлы на готовых серверах.</p>
-            </div>
-
-            <div v-else class="table-scroll">
-                <table class="data-table inbound-health-table">
-                    <thead>
-                        <tr>
-                            <th>Сервер / узел</th>
-                            <th>Протокол</th>
-                            <th>/connect</th>
-                            <th>/connect-v2</th>
-                            <th>Состояние</th>
-                            <th>Сайты</th>
-                            <th>Время проверки</th>
-                            <th>Подробности</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <tr v-for="inbound in props.inbounds" :key="inbound.id">
-                            <td>
-                                <strong>{{ inbound.server }}</strong>
-                                <small>{{ inbound.remark || `Inbound ${inbound.external_id}` }} · #{{ inbound.external_id }}</small>
-                            </td>
-                            <td>{{ inbound.protocol }}</td>
-                            <td><span :class="statusClass(inbound.connect_inclusion)">{{ statusLabel(inbound.connect_inclusion) }}</span></td>
-                            <td><span :class="statusClass(inbound.connect_v2_inclusion)">{{ statusLabel(inbound.connect_v2_inclusion) }}</span></td>
-                            <td><span :class="statusClass(inbound.status)">{{ statusLabel(inbound.status) }}</span></td>
-                            <td>
-                                <div v-if="Object.keys(inbound.results).length" class="health-targets">
-                                    <span v-for="(result, name) in inbound.results" :key="name" :class="result.ok ? 'target-ok' : 'target-failed'">
-                                        {{ name }}<template v-if="result.status"> · {{ result.status }}</template>
-                                    </span>
-                                </div>
-                                <span v-else class="muted">—</span>
-                            </td>
-                            <td>{{ formatDate(inbound.checked_at) }}</td>
-                            <td class="health-error">
-                                <span>{{ inbound.error || '—' }}</span>
-                                <details v-if="Object.keys(inbound.results).length" class="health-result-details">
-                                    <summary>Результаты проверки</summary>
-                                    <ul>
-                                        <li v-for="(result, name) in inbound.results" :key="name">
-                                            <strong>{{ name }}:</strong>
-                                            <span v-if="result.ok">HTTP {{ result.status }}</span>
-                                            <span v-else>{{ result.error || `HTTP ${result.status ?? 'запрос не выполнен'}` }}</span>
-                                        </li>
-                                    </ul>
-                                </details>
-                            </td>
-                        </tr>
-                    </tbody>
-                </table>
-            </div>
-        </section>
-
-        <section class="panel-card">
-            <header class="profile-health-header">
-                <div>
-                    <h2>Проверка профилей подписок</h2>
-                    <div>
-                        <p>
-                            Проверка сформированных профилей для пользователя {{ props.technicalUser?.name ?? '@OksanaVpnDebugBot' }}
-                            (Telegram ID {{ props.technicalUser?.telegram_id ?? '000000000' }}).
-                        </p>
-                        <p class="flow-coverage">
-                            /connect: {{ profileFlowSummary.connect }} профилей ·
-                            /connect-v2: {{ profileFlowSummary.connectV2 }} профилей
-                        </p>
+                <p v-for="(error, key) in form.errors" :key="key" class="health-error">{{ error }}</p>
+                <div class="editor-actions">
+                    <AppButton variant="secondary" type="button" :disabled="form.tests.length >= 6" @click="form.tests.push({ name: '', url: 'https://', expectation: 'open' })">Добавить сайт</AppButton>
+                    <AppButton variant="secondary" type="button" :disabled="form.processing" @click="save(true)">{{ activeEditor.key ? 'Использовать тесты подписки' : 'Восстановить стандартные' }}</AppButton>
+                    <AppButton variant="secondary" type="button" @click="activeEditor = null">Отмена</AppButton>
+                    <AppButton type="submit" :disabled="form.processing">Сохранить</AppButton>
+                </div>
+            </form>
+            <details v-if="Object.keys(subscription.overrides).some(key => !subscription.profiles.some(profile => profile.key === key))" class="health-group">
+                <summary>Переопределения отсутствующих профилей</summary>
+                <div v-for="(tests, key) in subscription.overrides" :key="key">
+                    <div v-if="!subscription.profiles.some(profile => profile.key === key)" class="editor-actions">
+                        {{ tests.map(test => test.name).join(', ') }}
+                        <AppButton variant="secondary" type="button" @click="startEdit(subscription, { key, name: 'Отсутствующий профиль' }); save(true)">Удалить переопределение</AppButton>
                     </div>
                 </div>
-                <div class="profile-health-counts">
-                    <span>Доступны: {{ profileSummary.healthy }}</span>
-                    <span>Проблемы: {{ profileSummary.warning }}</span>
-                    <span>Недоступны: {{ profileSummary.unhealthy }}</span>
-                    <span>Не поддерживаются: {{ profileSummary.unsupported }}</span>
-                </div>
-            </header>
-            <div v-if="!props.profiles.length" class="empty-state">
-                <strong>Профили подписок ещё не проверялись</strong>
-                <p>Запустите проверку, чтобы сформировать и проверить подписки технического пользователя.</p>
-            </div>
-            <div v-else class="table-scroll">
-                <table class="data-table inbound-health-table">
-                    <thead>
-                        <tr>
-                            <th>Сценарий</th>
-                            <th>Профиль</th>
-                            <th>Состояние</th>
-                            <th>Сайты</th>
-                            <th>Время проверки</th>
-                            <th>Подробности</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <tr v-for="profile in props.profiles" :key="profile.id">
-                            <td>{{ flowLabel(profile.flow) }}</td>
-                            <td>{{ profile.name }}</td>
-                            <td><span :class="statusClass(profile.status)">{{ statusLabel(profile.status) }}</span></td>
-                            <td>
-                                <div v-if="Object.keys(profile.results).length" class="health-targets">
-                                    <span v-for="(result, name) in profile.results" :key="name" :class="result.ok ? 'target-ok' : 'target-failed'">
-                                        {{ name }}<template v-if="result.status"> · {{ result.status }}</template>
-                                    </span>
-                                </div>
-                                <span v-else class="muted">—</span>
-                            </td>
-                            <td>{{ formatDate(profile.checked_at) }}</td>
-                            <td class="health-error">
-                                <span>{{ profile.error || '—' }}</span>
-                                <details v-if="Object.keys(profile.results).length" class="health-result-details">
-                                    <summary>Результаты проверки</summary>
-                                    <ul>
-                                        <li v-for="(result, name) in profile.results" :key="name">
-                                            <strong>{{ name }}:</strong>
-                                            <span v-if="result.error">{{ result.error }}</span>
-                                            <span v-else-if="result.last_synced_at">Синхронизировано {{ formatDate(result.last_synced_at) }}</span>
-                                            <span v-else-if="result.ok">{{ result.status ? `HTTP ${result.status}` : 'OK' }}</span>
-                                            <span v-else>HTTP {{ result.status ?? 'запрос не выполнен' }}</span>
-                                        </li>
-                                    </ul>
-                                </details>
-                            </td>
-                        </tr>
-                    </tbody>
-                </table>
-            </div>
+            </details>
         </section>
-
-        </details>
-
-        <p class="inbound-health-note">
-            В профилях применяется только последняя активная общая настройка JSON. Сохранено активных настроек: {{ props.globalJsonSettings.active }}.
-            Полная проверка туннелей WireGuard и AmneziaWG пока не поддерживается. Такой результат не означает, что узел недоступен.
-        </p>
+        <p class="muted">Проверка HTTPS не гарантирует работу всех функций приложения (например звонков или UDP). Профили неподдерживаемых протоколов отмечаются отдельно.</p>
     </main>
 </template>
 
 <style scoped>
-.inbound-health-page { gap: 1.25rem; }
-.health-details > summary { padding: .75rem 0; color: var(--text-muted, #64748b); cursor: pointer; font-size: .9rem; }
-.health-details[open] { display: grid; gap: 1rem; }
-.panel-card { overflow: hidden; border: 1px solid var(--border-color, #e5e7eb); border-radius: 1rem; background: var(--surface-card, #fff); }
+.health-section { padding: 1.25rem; display: grid; gap: .75rem; }
+.health-header, .editor-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; }
+.health-header h2, .health-header p, .health-editor h3 { margin: 0; }
+.health-header small, .muted { color: var(--text-muted, #64748b); font-size: .875rem; }
+.health-header small { margin-left: .5rem; }
+.health-group { border-top: 1px solid var(--border-color, #e5e7eb); }
+.health-group summary { display: list-item; padding: .8rem 0; cursor: pointer; }
+.health-group summary strong { margin-left: .5rem; }
+.test-list { display: flex; flex-wrap: wrap; gap: .5rem; }
+.test-list span { font-size: .8rem; padding: .3rem .5rem; background: var(--surface-muted, #f1f5f9); border-radius: .25rem; }
+.health-editor { display: grid; gap: .8rem; border-top: 1px solid var(--border-color, #e5e7eb); padding-top: 1rem; }
+.test-row { display: grid; grid-template-columns: minmax(8rem, 1fr) minmax(12rem, 2fr) minmax(10rem, 1fr) auto; gap: .75rem; align-items: end; }
+.test-row label { display: grid; gap: .3rem; font-size: .875rem; }
+.health-error { color: #b91c1c; margin: 0; }
 .table-scroll { overflow-x: auto; }
-.inbound-health-table { width: 100%; border-collapse: collapse; }
-.health-matrix { min-width: 38rem; }
-.health-matrix th:not(:first-child), .health-matrix td { text-align: center; }
-.health-matrix tbody th { padding: .65rem 1rem; border-bottom: 1px solid var(--border-color, #e5e7eb); text-align: left; }
-.health-matrix td { font-size: 1.1rem; }
-.inbound-health-table th, .inbound-health-table td { padding: .9rem 1rem; border-bottom: 1px solid var(--border-color, #e5e7eb); text-align: left; vertical-align: top; }
-.inbound-health-table.health-matrix td { text-align: center; vertical-align: middle; }
-.inbound-health-table th { color: var(--text-muted, #64748b); font-size: .75rem; text-transform: uppercase; letter-spacing: .04em; }
-.inbound-health-table td strong, .inbound-health-table td small { display: block; }
-.inbound-health-table td small { margin-top: .25rem; color: var(--text-muted, #64748b); }
-.health-status { display: inline-flex; padding: .25rem .55rem; border-radius: 999px; font-size: .78rem; font-weight: 700; white-space: nowrap; }
-.health-status--healthy, .target-ok { color: #166534; background: #dcfce7; }
-.health-status--unhealthy, .target-failed { color: #991b1b; background: #fee2e2; }
-.health-status--warning { color: #854d0e; background: #fef3c7; }
-.health-status--unsupported { color: #854d0e; background: #fef3c7; }
-.health-status--pending { color: #1d4ed8; background: #dbeafe; }
-.health-status--unknown { color: #475569; background: #e2e8f0; }
-.health-status--included { color: #166534; background: #dcfce7; }
-.health-status--hidden { color: #475569; background: #e2e8f0; }
-.health-status--no-config { color: #854d0e; background: #fef3c7; }
-.health-targets { display: flex; flex-wrap: wrap; gap: .35rem; }
-.health-targets span { padding: .2rem .4rem; border-radius: .35rem; font-size: .75rem; white-space: nowrap; }
-.health-error { min-width: 14rem; max-width: 25rem; color: #991b1b; font-size: .85rem; }
-.health-result-details { margin-top: .4rem; color: var(--text-muted, #64748b); }
-.health-result-details summary { cursor: pointer; color: var(--text-color, #334155); }
-.health-result-details ul { margin: .4rem 0 0; padding-left: 1.1rem; }
-.health-result-details li { margin-top: .2rem; overflow-wrap: anywhere; }
-.muted, .inbound-health-note { color: var(--text-muted, #64748b); }
-.inbound-health-note { margin: 0; font-size: .875rem; }
-.profile-health-header { display: flex; justify-content: space-between; gap: 1rem; align-items: center; padding: 1rem 1.25rem; border-bottom: 1px solid var(--border-color, #e5e7eb); }
-.profile-health-header h2, .profile-health-header p { margin: 0; }
-.profile-health-header p { margin-top: .25rem; color: var(--text-muted, #64748b); font-size: .875rem; }
-.profile-health-header .flow-coverage { font-weight: 600; }
-.profile-health-counts { display: flex; flex-wrap: wrap; gap: .75rem; font-size: .8rem; color: var(--text-muted, #64748b); }
-.empty-state { padding: 2.5rem; text-align: center; }
-.empty-state p { margin-bottom: 0; color: var(--text-muted, #64748b); }
+@media (max-width: 720px) { .test-row { grid-template-columns: 1fr; } }
 </style>

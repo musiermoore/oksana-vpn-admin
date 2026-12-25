@@ -25,7 +25,7 @@ const deleteType = (type) => {
                 <h1>Типы подписки</h1>
                 <p>Управляйте ссылками подписки, их составом и порядком.</p>
             </div>
-            <AppButton href="/subscription-types/create">Создать тип</AppButton>
+            <div class="subscription-type-actions"><AppButton variant="secondary" href="/xray-inbound-health">Проверка подписок</AppButton><AppButton href="/subscription-types/create">Создать тип</AppButton></div>
         </div>
 
         <div v-if="types.length" class="subscription-type-list">

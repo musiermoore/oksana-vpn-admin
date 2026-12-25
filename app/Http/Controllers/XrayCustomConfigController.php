@@ -50,7 +50,7 @@ class XrayCustomConfigController extends Controller
                 ['name' => 'Общие настройки JSON', 'url' => route('xray-global-config.edit')],
                 ['name' => 'Группы в клиенте', 'url' => route('config-groups.index')],
                 ['name' => 'Каскады HAProxy', 'url' => route('proxy-groups.index')],
-                ['name' => 'Проверка узлов', 'url' => route('xray-inbound-health.index')],
+                ['name' => 'Проверка подписок', 'url' => route('xray-inbound-health.index')],
                 ['name' => 'Ключи пользователей', 'url' => route('xray-configs.index')],
                 ['name' => 'Порядок старой выдачи', 'url' => route('servers.connect-order')],
             ],

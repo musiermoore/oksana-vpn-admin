@@ -52,7 +52,7 @@ final class XrayInboundProbeProvisioner
         return $probeRunner->check($config, $server, $inbound);
     }
 
-    private function provisionProbeConfig(
+    public function provisionProbeConfig(
         Server $server,
         XrayInbound $inbound,
     ): VlessConfig

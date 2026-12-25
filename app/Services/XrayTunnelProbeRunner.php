@@ -8,10 +8,11 @@ use App\Models\XrayInboundHealthCheck;
 use App\Services\Subscriptions\XrayProfileGeodataAssetResolver;
 use App\Services\Subscriptions\XrayJsonProfileNormalizer;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use RuntimeException;
 use Symfony\Component\Process\Process;
-use Throwable;
 
 final class XrayTunnelProbeRunner
 {
@@ -20,39 +21,43 @@ final class XrayTunnelProbeRunner
         private readonly XrayProfileGeodataAssetResolver $profileGeodataAssets,
     ) {}
 
-    /** @var array<string, string> */
-    private const TARGETS = [
-        'Discord' => 'https://discord.com/',
-        'Telegram' => 'https://telegram.org/',
-        'Google' => 'https://www.google.com/generate_204',
-        'ChatGPT' => 'https://chatgpt.com/',
-        'YouTube' => 'https://www.youtube.com/',
-    ];
-
     /** @param array<string, mixed> $profile @return array{status: string, results: array<string, mixed>, error: ?string} */
-    public function runProfile(array $profile, int $targetTimeoutSeconds = 12): array
+    public function runProfile(array $profile, int $targetTimeoutSeconds = 12, ?array $tests = null): array
     {
         $proxyPort = $this->allocateLocalPort();
+        $originalInbound = collect($profile['inbounds'] ?? [])->first(
+            fn (array $inbound): bool => ($inbound['protocol'] ?? null) === 'socks',
+        ) ?? [];
+        // Preserve the SOCKS inbound tag and sniffing used by the published routing rules.
         $profile['inbounds'] = [[
             'listen' => '127.0.0.1',
             'port' => $proxyPort,
             'protocol' => 'socks',
             'settings' => ['auth' => 'noauth', 'udp' => false],
-            'tag' => 'inbound-health-socks',
+            'tag' => $originalInbound['tag'] ?? 'inbound-health-socks',
+            ...(isset($originalInbound['sniffing']) ? ['sniffing' => $originalInbound['sniffing']] : []),
         ]];
-        $preparedAssets = $this->profileGeodataAssets->prepareProfile($profile);
-        $profile = $this->profileNormalizer->normalizeProfile($profile);
-        $configPath = $this->writeConfig($profile, $proxyPort);
+        $accessPath = tempnam(sys_get_temp_dir(), 'health-access-');
+        if ($accessPath === false) {
+            throw new RuntimeException('Не удалось создать журнал маршрутизации.');
+        }
 
+        $profile['log'] = ['access' => $accessPath, 'loglevel' => 'warning'];
+        $configPath = null;
         try {
+            $preparedAssets = $this->profileGeodataAssets->prepareProfile($profile);
+            $profile = $this->profileNormalizer->normalizeProfile($profile);
+            $configPath = $this->writeConfig($profile, $proxyPort);
             return $this->probeTargets(
-                $configPath,
-                $proxyPort,
-                $targetTimeoutSeconds,
+                $configPath, $proxyPort, $targetTimeoutSeconds,
                 $this->profileGeodataAssets->hasVerifiedAssets($profile, $preparedAssets),
+                $tests ?? SubscriptionHealthTests::DEFAULTS, $accessPath, $profile['outbounds'],
             );
         } finally {
-            @unlink($configPath);
+            if ($configPath !== null) {
+                @unlink($configPath);
+            }
+            @unlink($accessPath);
         }
     }
 
@@ -87,6 +92,9 @@ final class XrayTunnelProbeRunner
         int $proxyPort,
         int $targetTimeoutSeconds,
         bool $useManagedAssetDirectory,
+        array $tests,
+        string $accessPath,
+        array $outbounds,
     ): array
     {
         $binary = $this->binary();
@@ -107,24 +115,15 @@ final class XrayTunnelProbeRunner
         try {
             $this->waitForProxy($process, $proxyPort);
             $results = [];
-
-            foreach (self::TARGETS as $name => $url) {
-                $results[$name] = $this->probeTarget($url, $proxyPort, $targetTimeoutSeconds);
+            foreach ($tests as $index => $test) {
+                if (! $process->isRunning()) {
+                    throw new RuntimeException('Xray завершил работу во время проверки.');
+                }
+                $result = $this->probeTarget($test['url'], $proxyPort, $targetTimeoutSeconds, $accessPath);
+                $results[$index.' '.$test['name']] = SubscriptionHealthExpectation::evaluate($test, $result, $outbounds);
             }
 
-            $failed = collect($results)->filter(fn (array $result): bool => ! $result['ok'])->keys()->all();
-            $reached = count($results) - count($failed);
-            $status = match (true) {
-                $failed === [] => XrayInboundHealthCheck::STATUS_HEALTHY,
-                $reached > 0 => XrayInboundHealthCheck::STATUS_WARNING,
-                default => XrayInboundHealthCheck::STATUS_UNHEALTHY,
-            };
-
-            return [
-                'status' => $status,
-                'results' => $results,
-                'error' => $failed === [] ? null : ($reached > 0 ? 'Partially reachable; failed destinations: ' : 'Failed destinations: ').implode(', ', $failed),
-            ];
+            return SubscriptionHealthExpectation::summarize($results);
         } finally {
             $process->stop(1);
         }
@@ -152,20 +151,30 @@ final class XrayTunnelProbeRunner
     }
 
     /** @return array<string, mixed> */
-    private function probeTarget(string $url, int $proxyPort, int $timeoutSeconds): array
+    private function probeTarget(string $url, int $proxyPort, int $timeoutSeconds, string $accessPath): array
     {
-        try {
-            $response = Http::timeout($timeoutSeconds)
-                ->withOptions([
-                    'proxy' => 'socks5h://127.0.0.1:'.$proxyPort,
-                    'sink' => '/dev/null',
-                ])
-                ->get($url);
-
-            return ['ok' => $response->status() < 500, 'status' => $response->status()];
-        } catch (Throwable $exception) {
-            return ['ok' => false, 'error' => Str::limit($exception->getMessage(), 180)];
+        if (! SubscriptionHealthTests::isPublicDestination($url)) {
+            return ['status' => null, 'error' => 'Публичный адрес сайта не подтверждён.', 'invalid' => true];
         }
+
+        clearstatcache(true, $accessPath);
+        $offset = filesize($accessPath) ?: 0;
+        try {
+            $response = Http::timeout($timeoutSeconds)->withOptions([
+                'proxy' => 'socks5h://127.0.0.1:'.$proxyPort,
+                'allow_redirects' => false,
+                'sink' => '/dev/null',
+            ])->get($url);
+            $result = ['status' => $response->status()];
+        } catch (ConnectionException $exception) {
+            Log::debug('Subscription health test connection failed', ['exception' => $exception::class]);
+            $result = ['status' => null, 'error' => 'HTTP-соединение не установлено.'];
+        }
+
+        $host = (string) parse_url($url, PHP_URL_HOST);
+        $log = file_get_contents($accessPath, false, null, $offset) ?: '';
+
+        return $result + ['outbound' => SubscriptionHealthExpectation::outboundForHost($log, $host)];
     }
 
     private function allocateLocalPort(): int

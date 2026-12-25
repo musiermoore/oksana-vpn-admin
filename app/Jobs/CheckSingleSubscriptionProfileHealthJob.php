@@ -5,9 +5,6 @@ declare(strict_types=1);
 namespace App\Jobs;
 
 use App\DTOs\Subscription\NormalizedNode;
-use App\Services\InboundHealthCheckSettings;
-use App\Services\SubscriptionProfileHealthRecorder;
-use App\Services\SubscriptionProfileProbe;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -44,26 +41,9 @@ final class CheckSingleSubscriptionProfileHealthJob implements ShouldQueue, Shou
         return $this->flow.':'.$this->profileKey;
     }
 
-    public function handle(
-        SubscriptionProfileProbe $probe,
-        SubscriptionProfileHealthRecorder $recorder,
-        InboundHealthCheckSettings $settings,
-    ): void {
-        if (! $settings->enabled()) {
-            return;
-        }
-
-        $recorder->recordProbe($this->flow, $this->profileKey, $this->profileName, fn (): array => match ($this->mode) {
-            'connect-node' => $this->subject instanceof NormalizedNode
-                ? $probe->checkConnectNode($this->subject)
-                : throw new \RuntimeException('Queued connect profile payload is invalid.'),
-            'external-node' => $this->subject instanceof NormalizedNode
-                ? $probe->checkExternalNode($this->subject)
-                : throw new \RuntimeException('Queued external profile payload is invalid.'),
-            'json-profile' => is_array($this->subject)
-                ? $probe->checkJsonProfile($this->subject)
-                : throw new \RuntimeException('Queued JSON profile payload is invalid.'),
-            default => throw new \RuntimeException('Unknown subscription health probe mode.'),
-        });
+    public function handle(): void
+    {
+        // Ignore queued standalone source probes from the previous release.
+        \Illuminate\Support\Facades\Log::debug('Discarded obsolete standalone subscription health probe', ['flow' => $this->flow]);
     }
 }

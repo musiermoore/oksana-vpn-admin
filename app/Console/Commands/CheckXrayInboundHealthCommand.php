@@ -11,13 +11,13 @@ final class CheckXrayInboundHealthCommand extends Command
 {
     protected $signature = 'xray-inbounds:check-health';
 
-    protected $description = 'Queue direct inbound and subscription-profile health checks';
+    protected $description = 'Queue health checks for assembled subscriptions';
 
     public function handle(InboundHealthCheckScheduler $scheduler): int
     {
-        $inboundCount = $scheduler->dispatch();
+        $subscriptionCount = $scheduler->dispatch();
 
-        $this->info(sprintf('Queued direct checks for %d active inbounds, followed by the technical-user subscription check.', $inboundCount));
+        $this->info(sprintf('Queued checks for %d active subscription types.', $subscriptionCount));
 
         return self::SUCCESS;
     }

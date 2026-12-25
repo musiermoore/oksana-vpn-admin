@@ -1,0 +1,156 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Feature;
+
+use App\Jobs\CheckAssembledSubscriptionProfileJob;
+use App\Jobs\CheckSubscriptionProfilesHealthJob;
+use App\Jobs\CheckXrayInboundHealthJob;
+use App\Models\SubscriptionProfileHealthCheck;
+use App\Models\SubscriptionType;
+use App\Models\User;
+use App\Models\VlessExternalSubscription;
+use App\Services\InboundHealthCheckScheduler;
+use App\Services\SubscriptionHealthExpectation;
+use App\Services\SubscriptionHealthOverview;
+use App\Services\SubscriptionHealthTests;
+use App\Services\SubscriptionProfileHealthService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Queue;
+use Inertia\Testing\AssertableInertia as Assert;
+use Tests\TestCase;
+
+final class AssembledSubscriptionHealthTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private function type(string $slug, bool $active = true, string $format = 'json'): SubscriptionType
+    {
+        return SubscriptionType::query()->create([
+            'name' => ucfirst($slug), 'slug' => $slug, 'kind' => 'connect', 'format' => $format,
+            'is_active' => $active, 'requires_user_token' => false, 'show_expired_placeholder' => false,
+        ]);
+    }
+
+    private function source(string $name): VlessExternalSubscription
+    {
+        $uri = 'vless://'.fake()->uuid().'@example.com:443?type=tcp#'.rawurlencode($name);
+        $source = VlessExternalSubscription::query()->create([
+            'name' => $name, 'connect_name_prefix' => $name, 'type' => VlessExternalSubscription::TYPE_DIRECT,
+            'source_url' => $uri, 'is_free' => true, 'is_active' => true, 'is_ready' => true,
+        ]);
+        $source->configs()->create([
+            'config_key' => fake()->uuid(), 'name' => $name, 'normalized_name' => strtolower($name),
+            'protocol' => 'vless', 'url' => $uri, 'sort_order' => 0,
+        ]);
+        return $source;
+    }
+
+    public function test_only_assembled_active_subscriptions_are_queued_and_overrides_are_used(): void
+    {
+        Queue::fake();
+        SubscriptionType::query()->update(['is_active' => false]);
+        $selected = $this->source('Germany');
+        $disabled = $this->source('Disabled');
+        $unused = $this->source('Unused');
+        $type = $this->type('assembled');
+        $uri = $this->type('uri-only', format: 'uri');
+        $inactive = $this->type('inactive', false);
+        foreach ([$type, $uri, $inactive] as $entry) {
+            $entry->items()->create(['source_type' => 'external_subscription', 'source_id' => $selected->id, 'sort_order' => 0, 'is_enabled' => true]);
+        }
+        $type->items()->create(['source_type' => 'external_subscription', 'source_id' => $disabled->id, 'sort_order' => 1, 'is_enabled' => false]);
+
+        app(SubscriptionProfileHealthService::class)->check();
+
+        Queue::assertPushed(CheckAssembledSubscriptionProfileJob::class, 2);
+        Queue::assertPushed(CheckAssembledSubscriptionProfileJob::class, fn ($job) => $job->typeId === $type->id && $job->mode === 'json-profile' && $job->subject['remarks'] === 'Germany');
+        Queue::assertPushed(CheckAssembledSubscriptionProfileJob::class, fn ($job) => $job->typeId === $uri->id && $job->mode === 'connect-node' && $job->subject->serverName === 'Germany');
+        $this->assertDatabaseMissing('subscription_profile_health_checks', ['name' => 'Disabled']);
+        $this->assertDatabaseMissing('subscription_profile_health_checks', ['name' => 'Unused']);
+        $this->assertDatabaseMissing('subscription_profile_health_checks', ['flow' => 'subscription:'.$inactive->id]);
+        $row = SubscriptionProfileHealthCheck::query()->where('flow', 'subscription:'.$type->id)->sole();
+        $row->update(['status' => 'healthy', 'checked_at' => now(), 'results' => ['sample' => ['ok' => true]]]);
+        $oldToken = $row->run_token;
+        Queue::fake();
+        app(SubscriptionProfileHealthService::class)->check();
+        $row->refresh();
+        $this->assertSame('healthy', $row->status);
+        $this->assertNotSame($oldToken, $row->run_token);
+        $oldJob = new CheckAssembledSubscriptionProfileJob($type->id, $row->profile_key, $oldToken, 'json-profile', [], []);
+        $oldJob->failed(null);
+        $this->assertSame('healthy', $row->fresh()->status);
+
+        $override = [['name' => 'Telegram', 'url' => 'https://telegram.org/', 'expectation' => 'open']];
+        $type->update(['health_overrides' => [$row->profile_key => $override]]);
+        Queue::fake();
+        app(SubscriptionProfileHealthService::class)->check();
+        Queue::assertPushed(CheckAssembledSubscriptionProfileJob::class, fn ($job) =>
+            $job->typeId === $type->id && $job->tests == $override && $job->profileKey === $row->profile_key);
+        Queue::assertPushed(CheckAssembledSubscriptionProfileJob::class, fn ($job) =>
+            $job->typeId === $uri->id && $job->tests === SubscriptionHealthTests::DEFAULTS);
+    }
+
+    public function test_scheduler_queues_assembled_check_without_direct_source_probes(): void
+    {
+        Bus::fake();
+        SubscriptionType::query()->update(['is_active' => false]);
+        $this->type('assembled');
+        $this->assertSame(1, app(InboundHealthCheckScheduler::class)->dispatch());
+        Bus::assertDispatched(CheckSubscriptionProfilesHealthJob::class);
+        Bus::assertNotDispatched(CheckXrayInboundHealthJob::class);
+    }
+
+    public function test_admin_can_save_default_and_override_reset_and_summary_only_counts_current_subscriptions(): void
+    {
+        SubscriptionType::query()->update(['is_active' => false]);
+        $admin = User::factory()->create(['is_admin' => true]);
+        $type = $this->type('health-summary');
+        $key = str_repeat('a', 64);
+        $tests = [['name' => 'Telegram', 'url' => 'https://telegram.org/', 'expectation' => 'open']];
+        foreach ([$key => 'healthy', str_repeat('b', 64) => 'unhealthy', str_repeat('c', 64) => 'warning'] as $profileKey => $status) {
+            SubscriptionProfileHealthCheck::query()->create([
+                'flow' => 'subscription:'.$type->id, 'profile_key' => $profileKey, 'name' => 'Germany node',
+                'group_name' => 'Germany', 'status' => $status, 'checked_at' => now(),
+                'run_token' => fake()->uuid(),
+            ]);
+        }
+        SubscriptionProfileHealthCheck::query()->create(['flow' => 'connect', 'profile_key' => 'old', 'name' => 'Legacy', 'status' => 'unhealthy']);
+        $messages = app(SubscriptionHealthOverview::class)->telegramMessages(false);
+        $this->assertSame(['<b>Подписка Health-summary</b> 1/3'."\n".'⚠️ Germany - 1/3'], $messages);
+        $this->actingAs($admin)->get(route('xray-inbound-health.index'))->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->component('XrayInboundHealth/Index')->has('subscriptions', 1)->has('subscriptions.0.profiles', 3));
+        $route = route('xray-inbound-health.tests', $type);
+        $this->put($route, ['tests' => $tests])->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertEquals($tests, $type->fresh()->health_tests);
+        $this->put($route, ['profile_key' => $key, 'tests' => [['name' => 'WhatsApp', 'url' => 'https://whatsapp.com/', 'expectation' => 'blocked']]])
+            ->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertSame('blocked', $type->fresh()->health_overrides[$key][0]['expectation']);
+        $this->assertDatabaseHas('subscription_profile_health_checks', ['profile_key' => $key, 'run_token' => null, 'status' => 'unknown']);
+        $this->put($route, ['profile_key' => $key, 'inherit' => true])->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertSame([], $type->fresh()->health_overrides);
+        $this->put($route, ['tests' => [['name' => 'Internal', 'url' => 'https://127.0.0.1/', 'expectation' => 'direct']]])
+            ->assertSessionHasErrors('tests.0.url');
+    }
+
+    public function test_expectations_distinguish_direct_route_expected_block_and_broken_tunnel(): void
+    {
+        $outbounds = [['tag' => 'direct', 'protocol' => 'freedom'], ['tag' => 'proxy', 'protocol' => 'vless'], ['tag' => 'block', 'protocol' => 'blackhole']];
+        $this->assertSame('direct', SubscriptionHealthExpectation::outboundForHost('2026/12/25 from tcp:127.0.0.1:12345 accepted tcp:myip.com:443 [socks >> direct]', 'myip.com'));
+        $this->assertNull(SubscriptionHealthExpectation::outboundForHost('accepted tcp:evilmyip.com:443 [socks >> direct]', 'myip.com'));
+        $direct = ['name' => 'IP', 'expectation' => 'direct'];
+        $blocked = ['name' => 'WA', 'expectation' => 'blocked'];
+        $open = ['name' => 'Telegram', 'expectation' => 'open'];
+        $this->assertTrue(SubscriptionHealthExpectation::evaluate($direct, ['status' => 200, 'outbound' => 'direct'], $outbounds)['ok']);
+        $this->assertFalse(SubscriptionHealthExpectation::evaluate($direct, ['status' => 200, 'outbound' => 'proxy'], $outbounds)['ok']);
+        $this->assertFalse(SubscriptionHealthExpectation::evaluate($direct, ['status' => 200], $outbounds)['ok']);
+        $failure = SubscriptionHealthExpectation::evaluate($blocked, ['status' => null], $outbounds);
+        $this->assertSame('unhealthy', SubscriptionHealthExpectation::summarize([$failure])['status']);
+        $success = SubscriptionHealthExpectation::evaluate($open, ['status' => 200], $outbounds);
+        $this->assertSame('healthy', SubscriptionHealthExpectation::summarize([$failure, $success])['status']);
+        $this->assertFalse(SubscriptionHealthExpectation::evaluate($blocked, ['status' => 200, 'outbound' => 'block'], $outbounds)['ok']);
+        $this->assertTrue(SubscriptionHealthExpectation::evaluate($blocked, ['status' => null, 'outbound' => 'block'], $outbounds)['ok']);
+    }
+}

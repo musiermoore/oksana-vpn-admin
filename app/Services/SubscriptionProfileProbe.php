@@ -27,7 +27,7 @@ final class SubscriptionProfileProbe
     ) {}
 
     /** @return array{status:string,results:array<string,mixed>,error:?string} */
-    public function checkConnectNode(NormalizedNode $node): array
+    public function checkConnectNode(NormalizedNode $node, ?array $tests = null): array
     {
         $protocol = mb_strtolower($node->protocol);
 
@@ -43,11 +43,11 @@ final class SubscriptionProfileProbe
             return $this->unsupported('Xray Core is not installed for subscription probes.');
         }
 
-        return $this->runner->checkSubscriptionNode($node, false);
+        return $this->runner->checkSubscriptionNode($node, false, $tests);
     }
 
     /** @param array<string,mixed> $profile @return array{status:string,results:array<string,mixed>,error:?string} */
-    public function checkJsonProfile(array $profile): array
+    public function checkJsonProfile(array $profile, ?array $tests = null): array
     {
         $outbounds = is_array($profile['outbounds'] ?? null) ? $profile['outbounds'] : [];
         $udpOutbounds = collect($outbounds)
@@ -68,7 +68,7 @@ final class SubscriptionProfileProbe
 
         $profile = $this->profileNormalizer->normalizeProfile($profile);
 
-        return $this->runner->checkGeneratedProfile($profile);
+        return $this->runner->checkGeneratedProfile($profile, $tests);
     }
 
     /** @return array{status:string,results:array<string,mixed>,error:?string} */

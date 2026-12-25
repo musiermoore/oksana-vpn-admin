@@ -86,13 +86,13 @@ class HandleInertiaRequests extends Middleware
                 'icon' => 'server',
                 'items' => [
                     ['label' => 'Серверы', 'href' => route('servers.index'), 'badge' => 'SV', 'icon' => 'server',
-                        'paths' => ['/inbound-settings', '/xray-configs', '/xray-inbound-health']],
+                        'paths' => ['/inbound-settings', '/xray-configs']],
                     ['label' => 'Прокси', 'href' => route('proxies.index'), 'badge' => 'PX', 'icon' => 'nodes',
                         'paths' => ['/proxy-groups']],
                     ['label' => 'Внешние подписки', 'href' => route('vless-external-subscriptions.index'), 'badge' => 'ES', 'icon' => 'globe'],
                     ['label' => 'Конфигурации', 'href' => route('xray-custom-configs.index'), 'badge' => 'XR', 'icon' => 'nodes',
                         'paths' => ['/config-groups', '/xray-geodata', '/xray-routings', '/xray-global-config']],
-                    ['label' => 'Подписки', 'href' => route('subscription-types.index'), 'badge' => 'ST', 'icon' => 'link'],
+                    ['label' => 'Подписки', 'href' => route('subscription-types.index'), 'badge' => 'ST', 'icon' => 'link', 'paths' => ['/xray-inbound-health']],
                 ],
             ],
             [

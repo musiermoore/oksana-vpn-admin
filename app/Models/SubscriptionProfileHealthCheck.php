@@ -23,6 +23,8 @@ final class SubscriptionProfileHealthCheck extends Model
         'results',
         'error',
         'checked_at',
+        'group_name',
+        'run_token',
     ];
 
     protected function casts(): array

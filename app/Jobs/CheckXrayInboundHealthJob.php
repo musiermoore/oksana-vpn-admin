@@ -6,7 +6,6 @@ namespace App\Jobs;
 
 use App\Models\XrayInbound;
 use App\Services\InboundHealthCheckSettings;
-use App\Services\XrayInboundHealthService;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -27,7 +26,7 @@ final class CheckXrayInboundHealthJob implements ShouldQueue, ShouldBeUnique
 
     public int $uniqueFor = 600;
 
-    public function __construct(public readonly int $inboundId)
+    public function __construct(public readonly int $inboundId, public readonly bool $provisionOnly = false)
     {
         $this->onQueue('slow');
     }
@@ -37,9 +36,9 @@ final class CheckXrayInboundHealthJob implements ShouldQueue, ShouldBeUnique
         return (string) $this->inboundId;
     }
 
-    public function handle(XrayInboundHealthService $healthService, InboundHealthCheckSettings $settings): void
+    public function handle(InboundHealthCheckSettings $settings, \App\Services\XrayInboundProbeProvisioner $provisioner): void
     {
-        if (! $settings->enabled()) {
+        if (! $settings->enabled() || ! ($this->provisionOnly ?? false)) {
             return;
         }
 
@@ -51,6 +50,10 @@ final class CheckXrayInboundHealthJob implements ShouldQueue, ShouldBeUnique
             return;
         }
 
-        $healthService->check($inbound);
+        try {
+            $provisioner->provisionProbeConfig($inbound->server, $inbound);
+        } catch (\Throwable $exception) {
+            report($exception);
+        }
     }
 }

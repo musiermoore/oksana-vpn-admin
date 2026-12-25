@@ -74,7 +74,7 @@ final class XrayInboundProbeRunner
     }
 
     /** @return array{status: string, results: array<string, mixed>, error: ?string} */
-    public function checkSubscriptionNode(NormalizedNode $node, bool $applyRouting = true): array
+    public function checkSubscriptionNode(NormalizedNode $node, bool $applyRouting = true, ?array $tests = null): array
     {
         if (! $applyRouting && array_key_exists('json_profile', $node->meta)) {
             $meta = $node->meta;
@@ -105,17 +105,17 @@ final class XrayInboundProbeRunner
             ];
         }
 
-        return $this->tunnelProbe->runProfile($profile, 5);
+        return $this->tunnelProbe->runProfile($profile, 5, $tests);
     }
 
     /** @param array<string, mixed> $profile @return array{status: string, results: array<string, mixed>, error: ?string} */
-    public function checkGeneratedProfile(array $profile): array
+    public function checkGeneratedProfile(array $profile, ?array $tests = null): array
     {
         if (! is_array($profile['outbounds'] ?? null) || $profile['outbounds'] === []) {
             throw new RuntimeException('В созданном профиле подписки нет исходящих подключений Xray.');
         }
 
-        return $this->tunnelProbe->runProfile($profile, 5);
+        return $this->tunnelProbe->runProfile($profile, 5, $tests);
     }
 
     private function buildConnectLink(NormalizedNode $node): string

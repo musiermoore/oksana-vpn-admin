@@ -25,6 +25,8 @@ use App\Repositories\XrayCustomConfigRoutingRepository;
 use App\Services\ConfigGroupAssignmentService;
 use App\Services\SubscriptionMetadataService;
 use App\Services\Subscriptions\XrayCustomConfigService;
+use App\Services\Geodata\IncyGeodataCompatibility;
+use App\Services\Geodata\IncyGeodataHeader;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -264,7 +266,9 @@ class XrayCustomConfigController extends Controller
             abort(404);
         }
 
-        $result = $service->build($user, $xrayCustomConfig, $this->clientKey($request->query('app')));
+        $client = IncyGeodataCompatibility::isIncy($request) ? 'incy' : $this->clientKey($request->query('app'));
+        $result = $service->build($user, $xrayCustomConfig, $client);
+        $result = app(IncyGeodataCompatibility::class)->adapt($result, $request, $user);
         $response = response($request->boolean('base64') && $result->fileExtension !== 'txt' ? base64_encode($result->content) : $result->content);
 
         foreach ($metadataService->buildHeaders(
@@ -280,7 +284,7 @@ class XrayCustomConfigController extends Controller
             $response->header($name, $value);
         }
 
-        return $response;
+        return IncyGeodataHeader::apply($response, $result->incyRouting);
     }
 
     public function storeDnsSettings(StoreXrayDnsSettingsRequest $request): JsonResponse

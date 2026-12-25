@@ -113,3 +113,41 @@ access. The test data source is inactive in the general picker and guarded
 against ordinary source editing. A signed URL alone is a bearer capability:
 do not share it. The draft's public download endpoint remains unavailable.
 The profile automatically drops out of subscription delivery after seven days.
+
+## INCY compatibility and subscription-wide geodata
+
+INCY accepts full Xray JSON and loads its geo files from an imported routing
+profile rather than reliably fetching `geodata.assets` before Xray starts.
+Subscription types expose **Геоданные для INCY** in the response headers
+section. By default the server automatically sends `routing: incy://routing/add/<base64>`
+when the delivered JSON references a single trusted pair of GeoIP/GeoSite
+assets. An explicitly selected active public geodata source sends this same
+header to every INCY recipient of the subscription (JSON and URI/base64).
+Other applications retain their original per-config JSON and headers. INCY
+activates the new routing profile after downloading its DAT files; this can
+change the application's global routing for URI profiles. The administrator
+must choose a set containing the geo categories needed by its legacy configs.
+Private draft grants cannot be selected as shared subscription resources.
+
+The header includes a stable `Name`, both HTTPS URLs, a monotonic
+`LastUpdated` revision cached by subscription/account and asset-pair hash,
+and a 24h `routing-geo-update-interval`. It takes precedence over any
+manually configured conflicting routing/autorouting header for INCY only.
+Responses containing a generated routing header are private/no-store.
+An explicit shared source overrides legacy per-profile asset URLs in INCY
+output (core cron metadata is removed so it cannot restore another pair),
+without rewriting their DNS, routing, balancers or outbounds. Managed custom
+profiles with a different dataset instead expand their `geosite:` and
+`geoip:` into exact explicit domain matchers and CIDRs. In automatic mode,
+if different pairs occur, managed profiles are also expanded, and a
+remaining unambiguous registered pair may still receive a header. Otherwise
+no incompatible global asset set is forced on the user. An account's
+private grant can supply its own automatic header only after owner/expiry/
+signature verification, never another account or the global selector.
+
+Only published versions or a valid signed owner-bound test grant may supply
+managed data. Expansion handles DNS domain/IP lists and preserves ordinary
+rule conditions. If a necessary file/category or reference cannot be safely
+expanded (e.g. inverted IPs, attribute filters), return HTTP 503 rather than
+silently dropping rules. Limits: 32 MiB per DAT, 100,000 expanded matchers
+and 32 MiB serialized JSON. Private test profiles expire as before.

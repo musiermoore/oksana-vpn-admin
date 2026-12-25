@@ -13,6 +13,8 @@ use App\Models\SubscriptionTypeItem;
 use App\Models\User;
 use App\Models\VlessExternalSubscription;
 use App\Models\XrayCustomConfig;
+use App\Models\XrayRoutingGeodata;
+use App\Services\Geodata\IncyGeodataHeader;
 use App\Services\Crud\SubscriptionTypeCrudService;
 use App\Services\SubscriptionResponseHeaders;
 use App\Services\Subscriptions\StaticFreeXrayProfiles;
@@ -52,6 +54,7 @@ final class SubscriptionTypeController extends Controller
             'catalog' => $this->sourceCatalog($staticFreeXray),
             'free_source_accounts' => $this->freeSourceAccounts(),
             'default_response_headers' => SubscriptionResponseHeaders::defaults(),
+            'incy_geodata_options' => $this->incyGeodataOptions(),
         ]);
     }
 
@@ -62,6 +65,7 @@ final class SubscriptionTypeController extends Controller
             'catalog' => $this->sourceCatalog($staticFreeXray, $subscriptionType),
             'free_source_accounts' => $this->freeSourceAccounts(),
             'default_response_headers' => SubscriptionResponseHeaders::defaults(),
+            'incy_geodata_options' => $this->incyGeodataOptions($subscriptionType),
         ]);
     }
 
@@ -131,6 +135,7 @@ final class SubscriptionTypeController extends Controller
             'is_active' => (bool) $type->is_active,
             'requires_user_token' => (bool) $type->requires_user_token,
             'free_source_user_id' => $type->free_source_user_id,
+            'incy_geodata_id' => $type->incy_geodata_id,
             'show_expired_placeholder' => (bool) $type->show_expired_placeholder,
             'response_headers' => $type->response_headers ?? SubscriptionResponseHeaders::defaults(),
             'is_system' => (bool) $type->is_system,
@@ -142,6 +147,20 @@ final class SubscriptionTypeController extends Controller
                 'is_enabled' => (bool) $item->is_enabled,
             ])->values()->all(),
         ];
+    }
+
+    /** @return list<array{value:int,label:string}> */
+    private function incyGeodataOptions(?SubscriptionType $type = null): array
+    {
+        $header = app(IncyGeodataHeader::class);
+        $options = XrayRoutingGeodata::query()->active()->whereDoesntHave('testGrant')->orderBy('name')->get()
+            ->filter(fn (XrayRoutingGeodata $source): bool => $header->configuredPair($source) !== null)
+            ->map(fn (XrayRoutingGeodata $source): array => ['value' => (int) $source->id, 'label' => $source->name])->values();
+        if ($type?->incy_geodata_id !== null && ! $options->contains('value', $type->incy_geodata_id)) {
+            $options->push(['value' => $type->incy_geodata_id, 'label' => 'Недоступный набор — выберите другой']);
+        }
+
+        return $options->all();
     }
 
     /** @return list<array{value:int,label:string}> */

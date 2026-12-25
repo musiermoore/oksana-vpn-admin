@@ -9,6 +9,8 @@ use App\Http\Requests\DataFormRequest;
 use App\Http\Requests\Subscription\Concerns\ValidatesStaticSubscriptionSources;
 use App\Models\SubscriptionType;
 use App\Models\SubscriptionTypeItem;
+use App\Models\XrayRoutingGeodata;
+use App\Services\Geodata\IncyGeodataHeader;
 use App\Services\SubscriptionResponseHeaders;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -39,6 +41,7 @@ final class SaveSubscriptionTypeRequest extends DataFormRequest
             'is_active' => ['required', 'boolean'],
             'requires_user_token' => ['required', 'boolean'],
             'free_source_user_id' => ['nullable', 'integer', 'min:1'],
+            'incy_geodata_id' => ['sometimes', 'nullable', 'integer', Rule::exists('xray_routing_geodata', 'id')->where('is_active', true)],
             'show_expired_placeholder' => ['required', 'boolean'],
             'response_headers' => ['sometimes', 'array', 'max:20'],
             'response_headers.*' => ['required', 'array:name,value'],
@@ -67,6 +70,16 @@ final class SaveSubscriptionTypeRequest extends DataFormRequest
         return $rules;
     }
 
+    protected function additionalDtoData(): array
+    {
+        $type = $this->route('subscriptionType');
+        if (! $this->has('incy_geodata_id') && $type instanceof SubscriptionType) {
+            return ['incy_geodata_id' => $type->incy_geodata_id];
+        }
+
+        return [];
+    }
+
     protected function laravelData(): string
     {
         return SubscriptionTypeData::class;
@@ -76,6 +89,7 @@ final class SaveSubscriptionTypeRequest extends DataFormRequest
     {
         $validator->after(function (Validator $validator): void {
             $this->validateFreeSourceAccount($validator);
+            $this->validateIncyGeodata($validator);
             $items = $this->input('items', []);
             $this->addMissingSourceErrors($validator, $items, SubscriptionTypeItem::SOURCE_SERVER, 'servers');
             $this->addMissingSourceErrors($validator, $items, SubscriptionTypeItem::SOURCE_PROXY, 'proxies');
@@ -106,6 +120,17 @@ final class SaveSubscriptionTypeRequest extends DataFormRequest
 
             }
         });
+    }
+
+    private function validateIncyGeodata(Validator $validator): void
+    {
+        if ($this->input('incy_geodata_id') === null || $validator->errors()->has('incy_geodata_id')) {
+            return;
+        }
+        $source = XrayRoutingGeodata::query()->find($this->integer('incy_geodata_id'));
+        if ($source === null || app(IncyGeodataHeader::class)->configuredPair($source) === null) {
+            $validator->errors()->add('incy_geodata_id', 'Выберите активный общий набор с GeoIP и GeoSite.');
+        }
     }
 
     private function addMissingSourceErrors(Validator $validator, mixed $items, string $sourceType, string $table): void

@@ -19,6 +19,8 @@ use App\Services\Crud\VlessConfigCrudService;
 use App\Services\ExternalSubscriptions\VlessExternalSubscriptionAccessService;
 use App\Services\SubscriptionMetadataService;
 use App\Services\Subscriptions\UserSubscriptionService;
+use App\Services\Geodata\IncyGeodataCompatibility;
+use App\Services\Geodata\IncyGeodataHeader;
 use App\Services\UserConnectedDeviceService;
 use App\Services\VlessDeepLinkService;
 use App\Services\XuiConfigServiceFactory;
@@ -254,6 +256,10 @@ class VlessConfigController extends Controller
             $app = 'happ';
         }
 
+        if (IncyGeodataCompatibility::isIncy($request)) {
+            $app = 'incy';
+        }
+
         $subscription = $subscriptionService->buildConnectV2($user, $app !== '' ? $app : null);
 
         Log::info('connect-v2.res', [
@@ -280,6 +286,7 @@ class VlessConfigController extends Controller
         string $profileTitle = 'Oksana VPN',
         bool $hideClientSettings = true,
     ): Response {
+        $subscription = app(IncyGeodataCompatibility::class)->adapt($subscription, $request, $user);
         $response = response($subscription->content);
 
         foreach ($metadataService->buildHeaders(
@@ -319,7 +326,7 @@ class VlessConfigController extends Controller
             $response->header('Announce', 'Откройте ссылку в браузере, а не внутри приложения.');
         }
 
-        return $response;
+        return IncyGeodataHeader::apply($response, $subscription->incyRouting);
     }
 
     /** @return array<int, array{id:int, name:string}> */
@@ -343,6 +350,7 @@ class VlessConfigController extends Controller
         }
 
         $subscription = $subscriptionService->buildJsonProfile($user);
+        $subscription = app(IncyGeodataCompatibility::class)->adapt($subscription, $request, $user);
         $content = $request->boolean('base64')
             ? base64_encode($subscription->content)
             : $subscription->content;
@@ -362,7 +370,7 @@ class VlessConfigController extends Controller
             $response->header($name, $value);
         }
 
-        return $response;
+        return IncyGeodataHeader::apply($response, $subscription->incyRouting);
     }
 
     public function connectWhiteList(
@@ -394,6 +402,7 @@ class VlessConfigController extends Controller
             XrayRouting::SUBSCRIPTION_CONNECT_WL,
         );
 
+        $subscription = app(IncyGeodataCompatibility::class)->adapt($subscription, $request, $user);
         $response = response($subscription->content);
 
         foreach ($metadataService->buildHeaders(
@@ -409,7 +418,7 @@ class VlessConfigController extends Controller
             $response->header($name, $value);
         }
 
-        return $response;
+        return IncyGeodataHeader::apply($response, $subscription->incyRouting);
     }
 
     public function connectRaw(Request $request, UserSubscriptionService $subscriptionService)

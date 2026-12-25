@@ -22,13 +22,15 @@ final class SubscriptionTypeData extends Data
         public array $items,
         public ?int $freeSourceUserId = null,
         public ?array $responseHeaders = null,
+        public ?int $incyGeodataId = null,
     ) {}
 
-    /** @return array{name:string,slug:string,kind:string,format:string,is_active:bool,requires_user_token:bool,show_expired_placeholder:bool,free_source_user_id:?int,response_headers?:array} */
+    /** @return array{name:string,slug:string,kind:string,format:string,is_active:bool,requires_user_token:bool,show_expired_placeholder:bool,free_source_user_id:?int,incy_geodata_id:?int,response_headers?:array} */
     public function toModelAttributes(): array
     {
         return [
             'free_source_user_id' => $this->freeSourceUserId,
+            'incy_geodata_id' => $this->incyGeodataId,
             'name' => $this->name,
             'slug' => $this->slug,
             'kind' => $this->kind,

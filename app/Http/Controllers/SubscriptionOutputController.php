@@ -6,6 +6,8 @@ namespace App\Http\Controllers;
 
 use App\Models\SubscriptionType;
 use App\Models\User;
+use App\Services\Geodata\IncyGeodataCompatibility;
+use App\Services\Geodata\IncyGeodataHeader;
 use App\Services\SubscriptionMetadataService;
 use App\Services\SubscriptionResponseHeaders;
 use App\Services\Subscriptions\SubscriptionTypeBuilderService;
@@ -24,7 +26,7 @@ final class SubscriptionOutputController extends Controller
     ): Response {
         abort_unless($subscriptionType->is_active, 404);
 
-        $subscriptionType->load('items');
+        $subscriptionType->load('items', 'incyGeodata');
         $client = $this->resolveClient($request);
 
         if (! $subscriptionType->requires_user_token) {
@@ -32,6 +34,7 @@ final class SubscriptionOutputController extends Controller
                 $subscriptionType,
                 $client !== '' ? $client : null,
             );
+            $subscription = app(IncyGeodataCompatibility::class)->adapt($subscription, $request, null, $subscriptionType->incyGeodata);
             $response = response($subscription->content);
 
             foreach ($metadata->buildStaticHeaders(
@@ -42,7 +45,7 @@ final class SubscriptionOutputController extends Controller
                 $response->header($name, $value);
             }
 
-            return $this->applyConfiguredHeaders($response, $subscriptionType);
+            return IncyGeodataHeader::apply($this->applyConfiguredHeaders($response, $subscriptionType), $subscription->incyRouting);
         }
 
         $user = User::query()
@@ -59,6 +62,7 @@ final class SubscriptionOutputController extends Controller
             $subscriptionType,
             $client !== '' ? $client : null,
         );
+        $subscription = app(IncyGeodataCompatibility::class)->adapt($subscription, $request, $user, $subscriptionType->incyGeodata);
         $response = response($subscription->content);
 
         foreach ($metadata->buildHeaders(
@@ -70,7 +74,7 @@ final class SubscriptionOutputController extends Controller
             $response->header($name, $value);
         }
 
-        return $this->applyConfiguredHeaders($response, $subscriptionType);
+        return IncyGeodataHeader::apply($this->applyConfiguredHeaders($response, $subscriptionType), $subscription->incyRouting);
     }
 
     private function applyConfiguredHeaders(Response $response, SubscriptionType $type): Response
@@ -84,6 +88,10 @@ final class SubscriptionOutputController extends Controller
 
     private function resolveClient(Request $request): string
     {
+        if (IncyGeodataCompatibility::isIncy($request)) {
+            return 'incy';
+        }
+
         $client = mb_strtolower($request->string('app')->toString());
         $userAgent = mb_strtolower((string) $request->userAgent());
 

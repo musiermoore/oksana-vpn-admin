@@ -7,6 +7,7 @@ const props = defineProps({
     catalog: { type: Array, default: () => [] },
     freeSourceAccounts: { type: Array, default: () => [] },
     defaultResponseHeaders: { type: Array, default: () => [] },
+    incyGeodataOptions: { type: Array, default: () => [] },
 });
 
 const page = usePage();
@@ -23,6 +24,7 @@ const localType = ref(props.type
         is_active: true,
         requires_user_token: true,
         free_source_user_id: null,
+        incy_geodata_id: null,
         show_expired_placeholder: true,
         is_system: false,
         response_headers: copyHeaders(),
@@ -234,6 +236,7 @@ const saveType = () => {
     if (!canSave.value) return;
 
     const payload = {
+        incy_geodata_id: localType.value.incy_geodata_id || null,
         free_source_user_id: isStaticFreeJson.value ? localType.value.free_source_user_id : null,
         name: localType.value.name,
         slug: localType.value.slug,
@@ -552,6 +555,12 @@ watch(previewRequest, (request, previousRequest, onCleanup) => {
                     @click="localType.response_headers.push({ name: '', value: '' })">Добавить заголовок</AppButton>
             </div>
         </div>
+        <label class="field">
+            <span>Геоданные для INCY</span>
+            <AppSelect v-model="localType.incy_geodata_id" :options="[{ value: null, label: 'Автоматически (по конфигурациям)' }, ...incyGeodataOptions]" placeholder="Автоматически (по конфигурациям)" />
+            <small v-if="errors.incy_geodata_id" class="field-error">{{ errors.incy_geodata_id }}</small>
+            <small>Выбранная пара GeoIP/GeoSite скачивается INCY при обновлении подписки и применяется ко всем её конфигурациям. Полные правила Xray сохраняются; закрытые и другие собственные наборы разворачиваются отдельно. Убедитесь, что общий набор содержит нужные категории.</small>
+        </label>
         <p class="hint">Без Profile-Title используется название подписки, без Profile-Update-Interval — 24 часа. Данные трафика, срок действия и лимиты устройств рассчитываются автоматически.</p>
         <div class="header-suggestions">
             <AppButton v-for="name in ['Profile-Title', 'Profile-Update-Interval', 'Support-Url', 'Profile-Web-Page-Url', 'Announce-Url', 'Bot-Url', 'Telegram-Url']"

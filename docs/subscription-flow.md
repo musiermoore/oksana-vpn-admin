@@ -253,6 +253,7 @@ JSON output:
 - Imported geodata URLs are validated and cached in `storage/app/xray-geodata`; unchanged `LastUpdated` reuses cache, changed `LastUpdated` downloads again.
 - Geodata replacement is atomic; failed downloads keep old active rules.
 - Laravel does not run Xray Core locally. JSON output includes Xray `geodata.assets` so the client downloads `geoip.dat` and `geosite.dat`.
+- INCY recipients can receive a generated routing profile header; each subscription type may select an active public GeoIP/GeoSite resource or use automatic common-pair detection. Different managed custom sets are expanded independently. See [Geodata builder](geodata-builder.md#incy-compatibility-and-subscription-wide-geodata).
 - `UseChunkFiles` is kept as import metadata only.
 - If no global or target-matching routing rules exist for a generated profile's scope and target, the builder falls back to `config/connect_json.php`; rules selected for a different inbound or external config do not suppress that fallback. Stored upstream JSON profiles keep their original routing until a matching app-managed rule overrides it.
 - `/connect-v2` uses its own `connect_v2` routing scope. External nodes embedded in any generated subscription use `external`; their upstream JSON routing remains intact when no matching app-managed external rule overrides it.

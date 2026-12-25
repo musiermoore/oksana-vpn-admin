@@ -7,6 +7,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 final class SubscriptionType extends Model
 {
@@ -49,6 +50,7 @@ final class SubscriptionType extends Model
         'health_tests',
         'health_overrides',
         'response_headers',
+        'incy_geodata_id',
     ];
 
     protected function casts(): array
@@ -62,7 +64,13 @@ final class SubscriptionType extends Model
             'show_expired_placeholder' => 'boolean',
             'is_system' => 'boolean',
             'free_source_user_id' => 'integer',
+            'incy_geodata_id' => 'integer',
         ];
+    }
+
+    public function incyGeodata(): BelongsTo
+    {
+        return $this->belongsTo(XrayRoutingGeodata::class, 'incy_geodata_id');
     }
 
     public function items(): HasMany

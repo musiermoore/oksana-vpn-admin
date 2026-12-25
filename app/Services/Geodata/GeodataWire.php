@@ -121,6 +121,56 @@ final class GeodataWire
         return $this->blob(1, $packed).$this->integer(2, $length);
     }
 
+    /** @return list<string> */
+    public function domainRules(string $entry): array
+    {
+        return array_map(function (string $member): string {
+            $type = 0;
+            $value = '';
+            foreach ($this->fields($member) as [$number, $wire, $field]) {
+                if ($number === 1 && $wire === 0) {
+                    $type = $field;
+                } elseif ($number === 2 && $wire === 2) {
+                    $value = $field;
+                }
+            }
+            $prefix = match ($type) {
+                0 => 'keyword:', 1 => 'regexp:', 2 => 'domain:', 3 => 'full:',
+                default => throw new RuntimeException('Неподдерживаемый тип домена DAT.'),
+            };
+            if ($value === '') {
+                throw new RuntimeException('Пустой домен DAT.');
+            }
+
+            return $prefix.$value;
+        }, $this->members($entry));
+    }
+
+    /** @return list<string> */
+    public function cidrRules(string $entry): array
+    {
+        if ($this->reverseMatch($entry)) {
+            throw new RuntimeException('Инверсный GeoIP нельзя развернуть в обычные CIDR.');
+        }
+
+        return array_map(function (string $member): string {
+            $ip = '';
+            $prefix = 0;
+            foreach ($this->fields($member) as [$number, $wire, $field]) {
+                if ($number === 1 && $wire === 2) {
+                    $ip = $field;
+                } elseif ($number === 2 && $wire === 0) {
+                    $prefix = $field;
+                }
+            }
+            if (! in_array(strlen($ip), [4, 16], true) || $prefix < 0 || $prefix > strlen($ip) * 8) {
+                throw new RuntimeException('Некорректный CIDR DAT.');
+            }
+
+            return inet_ntop($ip).'/'.$prefix;
+        }, $this->members($entry));
+    }
+
     public function name(string $entry): string
     {
         $names = [];

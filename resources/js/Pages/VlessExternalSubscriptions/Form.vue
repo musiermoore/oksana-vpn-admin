@@ -16,6 +16,7 @@ const props = defineProps({
     subscription: Object,
     types: Array,
     source_formats: Array,
+    fetch_servers: { type: Array, default: () => [] },
     geodata: { type: Array, default: () => [] },
     groups: { type: Array, default: () => [] },
 });
@@ -30,6 +31,7 @@ const form = useForm({
     type: props.subscription?.type ?? 'subscription',
     source_format: props.subscription?.source_format ?? 'direct',
     source_url: props.subscription?.source_url ?? '',
+    fetch_server_id: props.subscription?.fetch_server_id ?? '',
     filter_pattern: props.subscription?.filter_pattern ?? '',
     except_pattern: props.subscription?.except_pattern ?? '',
     connect_name_prefix: props.subscription?.connect_name_prefix ?? '',
@@ -57,6 +59,13 @@ const skipReasons = {
 const sourceFormats = { uri: 'URI', json: 'JSON', base64_uri: 'Base64 / URI', base64_json: 'Base64 / JSON' };
 const typeOptions = props.types;
 const sourceFormatOptions = props.source_formats;
+const fetchServerOptions = [
+    { value: '', label: 'Напрямую с сервера админки' },
+    ...props.fetch_servers,
+];
+if (form.fetch_server_id && !fetchServerOptions.some((item) => item.value === form.fetch_server_id)) {
+    fetchServerOptions.push({ value: form.fetch_server_id, label: `Сервер #${form.fetch_server_id} (SSH недоступен)` });
+}
 const geodataOptions = props.geodata;
 const geodataSourceOptions = [
     { value: 'source', label: 'Из конфига с резервом' },
@@ -136,6 +145,13 @@ const loadPreview = async () => {
                     }}
                 </span>
                 <AppTextarea v-model="form.source_url" required  />
+            </label>
+
+            <label class="field">
+                <span>Сервер загрузки подписки</span>
+                <AppSelect v-model="form.fetch_server_id" :options="fetchServerOptions" />
+                <small>Выбранный сервер загружает HTTPS-подписку через существующий SSH-доступ. Если он недоступен, конфиги не перезаписываются.</small>
+                <small v-if="form.errors.fetch_server_id" class="field-error">{{ form.errors.fetch_server_id }}</small>
             </label>
 
             <div class="field regex-pattern-field">

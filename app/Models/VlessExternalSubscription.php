@@ -25,6 +25,7 @@ class VlessExternalSubscription extends Model
         'type',
         'source_format',
         'source_url',
+        'fetch_server_id',
         'filter_pattern',
         'except_pattern',
         'connect_name_prefix',
@@ -55,6 +56,7 @@ class VlessExternalSubscription extends Model
             'is_ready' => 'boolean',
             'last_synced_at' => 'datetime',
             'sort_order' => 'integer',
+            'fetch_server_id' => 'integer',
             'source_format' => ExternalSubscriptionSourceFormat::class,
             'geodata_source' => ExternalSubscriptionGeodataSource::class,
         ];

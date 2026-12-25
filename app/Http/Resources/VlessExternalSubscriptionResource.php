@@ -23,6 +23,7 @@ class VlessExternalSubscriptionResource extends JsonResource
             'type' => $this->type,
             'source_format' => $this->source_format?->value ?? $this->source_format,
             'source_url' => $this->source_url,
+            'fetch_server_id' => $this->fetch_server_id,
             'filter_pattern' => $this->filter_pattern,
             'except_pattern' => $this->except_pattern,
             'connect_name_prefix' => $this->connect_name_prefix,

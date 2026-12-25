@@ -31,6 +31,7 @@ class StoreVlessExternalSubscriptionRequest extends DataFormRequest
             ])],
             'source_format' => ['required', Rule::enum(ExternalSubscriptionSourceFormat::class)],
             'source_url' => ['required', 'string'],
+            'fetch_server_id' => ['nullable', 'integer', Rule::exists('servers', 'id')->whereNull('deleted_at')],
             'filter_pattern' => [
                 'nullable',
                 'string',
@@ -74,6 +75,7 @@ class StoreVlessExternalSubscriptionRequest extends DataFormRequest
                 ? $subscription->geodata_source->value
                 : ExternalSubscriptionGeodataSource::Source->value),
             'group_id' => $this->input('group_id') ?: null,
+            'fetch_server_id' => $this->input('fetch_server_id') ?: null,
         ]);
     }
 

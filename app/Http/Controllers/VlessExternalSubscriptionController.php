@@ -10,10 +10,12 @@ use App\Http\Requests\VlessExternalSubscription\UpdateVlessExternalSubscriptionR
 use App\Http\Resources\VlessExternalSubscriptionResource;
 use App\Jobs\SyncVlessExternalSubscriptionJob;
 use App\Models\ConfigGroup;
+use App\Models\Server;
 use App\Models\VlessExternalSubscription;
 use App\Models\XrayRoutingGeodata;
 use App\Services\ConfigGroupAssignmentService;
 use App\Services\ExternalSubscriptions\ExternalSubscriptionNotModified;
+use App\Services\ExternalSubscriptions\ExternalSubscriptionFetchException;
 use App\Services\ExternalSubscriptions\VlessExternalSubscriptionSyncService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -52,6 +54,7 @@ class VlessExternalSubscriptionController extends Controller
             'subscription' => null,
             'types' => $this->types(),
             'source_formats' => $this->sourceFormats(),
+            'fetch_servers' => $this->fetchServers(),
             'geodata' => $this->geodataOptions(),
             'groups' => $this->groupOptions(),
         ];
@@ -106,6 +109,7 @@ class VlessExternalSubscriptionController extends Controller
             'subscription' => (new VlessExternalSubscriptionResource($vlessExternalSubscription))->toArray($request),
             'types' => $this->types(),
             'source_formats' => $this->sourceFormats(),
+            'fetch_servers' => $this->fetchServers(),
             'geodata' => $this->geodataOptions(),
             'groups' => $this->groupOptions(),
         ]);
@@ -140,7 +144,7 @@ class VlessExternalSubscriptionController extends Controller
     {
         try {
             return response()->json($this->syncService->preview($request->toDto()->toModelAttributes()));
-        } catch (ExternalSubscriptionNotModified $exception) {
+        } catch (ExternalSubscriptionNotModified|ExternalSubscriptionFetchException $exception) {
             return response()->json(['message' => $exception->getMessage()], 422);
         }
     }
@@ -172,6 +176,18 @@ class VlessExternalSubscriptionController extends Controller
             ['value' => ExternalSubscriptionSourceFormat::Direct->value, 'label' => ExternalSubscriptionSourceFormat::Direct->label()],
             ['value' => ExternalSubscriptionSourceFormat::Incy->value, 'label' => ExternalSubscriptionSourceFormat::Incy->label()],
         ];
+    }
+
+    /** @return array<int, array{value:int, label:string}> */
+    private function fetchServers(): array
+    {
+        return Server::query()->where(function ($query): void {
+            $query->whereNotNull('ssh_private_key')->where('ssh_private_key', '<>', '')
+                ->orWhere(fn ($query) => $query->whereNotNull('ssh_password')->where('ssh_password', '<>', ''));
+        })->orderBy('name')->get(['id', 'name'])->map(fn (Server $server): array => [
+            'value' => (int) $server->id,
+            'label' => (string) $server->name,
+        ])->all();
     }
 
     /** @return array<int, array{id:int, name:string}> */

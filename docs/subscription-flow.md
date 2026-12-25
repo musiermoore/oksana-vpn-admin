@@ -323,6 +323,7 @@ Sync rules:
 
 - Scheduled and manual sync dispatch `SyncVlessExternalSubscriptionJob` through `Bus::dispatch(new SyncVlessExternalSubscriptionJob(...))`.
 - External HTTP subscription fetches and INCY redirect resolution share the INCY client headers. Preview and sync append the configured device `hwid` query parameter when absent, preserving an existing `hwid` and other query parameters. The HTTP client negotiates transport and compression; an existing `If-None-Match` header is retained.
+- A source may select an existing SSH server for HTTP retrieval; blank keeps direct loading. Preview, scheduled/manual sync, and INCY redirect resolution share the selection. The server runs a fixed HTTPS-only curl request, resolves and pins public addresses remotely, bounds redirects, response size, and time, and does not fall back to direct fetching on error.
 - The preview reports the upstream HTTP status, decoded format, candidate count, parsed entries before name filters, and per-entry skip reasons without exposing raw rejected URIs or JSON. HTTP 304 keeps existing synchronized configs and is not an empty response.
 - JSON sources store the original profile in `vless_external_subscription_configs.json` next to the normalized URI link.
 

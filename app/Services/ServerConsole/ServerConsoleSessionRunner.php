@@ -8,7 +8,6 @@ use App\Events\ServerConsoleOutput;
 use App\Models\Server;
 use App\Models\ServerConsoleSession;
 use Illuminate\Support\Facades\Redis;
-use phpseclib4\Crypt\PublicKeyLoader;
 use phpseclib4\Net\SFTP;
 use phpseclib4\Net\SSH2;
 use RuntimeException;
@@ -17,6 +16,8 @@ use Throwable;
 class ServerConsoleSessionRunner
 {
     private const SESSION_SECONDS = 900;
+
+    public function __construct(private readonly ServerSshConnection $connection) {}
 
     public function run(ServerConsoleSession $session): void
     {
@@ -27,7 +28,7 @@ class ServerConsoleSessionRunner
             return;
         }
 
-        $ssh = $this->connect($session->server);
+        $ssh = $this->connection->connect($session->server);
         $ssh->setTimeout(1);
         $ssh->setKeepAlive(15);
         $initialOutput = $ssh->read();
@@ -47,38 +48,6 @@ class ServerConsoleSessionRunner
             $session->update(['status' => $session->status === 'closing' ? 'closed' : 'expired', 'busy' => false]);
             broadcast(new ServerConsoleOutput($session->uuid, status: $session->status));
             Redis::del($this->queueKey($session, 'commands'), $this->queueKey($session, 'input'));
-        }
-    }
-
-    private function connect(Server $server): SSH2
-    {
-        $ssh = new SSH2((string) $server->ip, (int) ($server->ssh_port ?: 22), 15);
-        $this->authenticate($ssh, $server);
-
-        return $ssh;
-    }
-
-    private function authenticate(SSH2 $ssh, Server $server): void
-    {
-        $username = (string) ($server->ssh_username ?: 'root');
-        $privateKey = trim((string) $server->ssh_private_key);
-        $password = (string) $server->ssh_password;
-        $authenticated = false;
-
-        if ($privateKey !== '') {
-            try {
-                $authenticated = $ssh->login($username, PublicKeyLoader::load($privateKey));
-            } catch (Throwable $exception) {
-                report($exception);
-            }
-        }
-
-        if (! $authenticated && $password !== '') {
-            $authenticated = $ssh->login($username, $password);
-        }
-
-        if (! $authenticated) {
-            throw new RuntimeException('Не удалось войти по SSH. Проверьте учётные данные сервера.');
         }
     }
 
@@ -289,7 +258,7 @@ class ServerConsoleSessionRunner
     private function uploadScript(Server $server, string $remotePath, string $script): void
     {
         $sftp = new SFTP((string) $server->ip, (int) ($server->ssh_port ?: 22), 15);
-        $this->authenticate($sftp, $server);
+        $this->connection->authenticate($sftp, $server);
         $sftp->put($remotePath, $script);
         $sftp->chmod($remotePath, 0700);
         $sftp->disconnect();

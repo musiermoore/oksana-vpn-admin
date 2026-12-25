@@ -28,6 +28,7 @@ class VlessExternalSubscriptionData extends Data
         public ?int $groupId = null,
         public ?string $subtitle = null,
         public string $geodataSource = ExternalSubscriptionGeodataSource::Source->value,
+        public ?int $fetchServerId = null,
     ) {}
 
     /**
@@ -42,6 +43,7 @@ class VlessExternalSubscriptionData extends Data
             'type' => $this->type,
             'source_format' => $this->sourceFormat,
             'source_url' => $this->sourceUrl,
+            'fetch_server_id' => $this->fetchServerId,
             'filter_pattern' => $this->filterPattern,
             'except_pattern' => $this->exceptPattern,
             'connect_name_prefix' => $this->connectNamePrefix,

@@ -12,7 +12,6 @@ use App\Services\ExternalSubscriptions\Incy\IncySourceUrlResolver;
 use App\Services\Subscriptions\SubscriptionUriParser;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use RuntimeException;
 
@@ -31,6 +30,7 @@ class VlessExternalSubscriptionSyncService
     public function __construct(
         private readonly SubscriptionUriParser $parser,
         private readonly IncySourceUrlResolver $sourceUrlResolver,
+        private readonly ExternalSubscriptionHttpFetcher $fetcher,
     ) {}
 
     /**
@@ -48,6 +48,7 @@ class VlessExternalSubscriptionSyncService
             sourceUrl: (string) ($attributes['source_url'] ?? ''),
             filterPattern: $attributes['filter_pattern'] ?? null,
             exceptPattern: $attributes['except_pattern'] ?? null,
+            serverId: isset($attributes['fetch_server_id']) ? (int) $attributes['fetch_server_id'] : null,
         );
     }
 
@@ -63,6 +64,7 @@ class VlessExternalSubscriptionSyncService
             sourceUrl: (string) $subscription->source_url,
             filterPattern: $subscription->filter_pattern,
             exceptPattern: $subscription->except_pattern,
+            serverId: $subscription->fetch_server_id,
         );
 
         DB::transaction(function () use ($subscription, $result): void {
@@ -162,12 +164,13 @@ class VlessExternalSubscriptionSyncService
         string $sourceUrl,
         ?string $filterPattern,
         ?string $exceptPattern,
+        ?int $serverId,
     ): array {
-        $resolvedSourceUrl = $this->sourceUrlResolver->resolve($sourceUrl, $sourceFormat);
+        $resolvedSourceUrl = $this->sourceUrlResolver->resolve($sourceUrl, $sourceFormat, $serverId);
 
         $diagnostics = new ExternalSubscriptionPullDiagnostics;
         $lines = match ($type) {
-            VlessExternalSubscription::TYPE_SUBSCRIPTION => $this->parseSubscriptionConfigs($resolvedSourceUrl, $diagnostics),
+            VlessExternalSubscription::TYPE_SUBSCRIPTION => $this->parseSubscriptionConfigs($resolvedSourceUrl, $diagnostics, $serverId),
             VlessExternalSubscription::TYPE_DIRECT => [['url' => trim($resolvedSourceUrl), 'json' => null, 'position' => 1]],
             default => throw new RuntimeException('Неизвестный тип внешней подписки.'),
         };
@@ -209,11 +212,9 @@ class VlessExternalSubscriptionSyncService
     }
 
     /** @return list<array{url: string, json: array|null, position: int}> */
-    private function parseSubscriptionConfigs(string $url, ExternalSubscriptionPullDiagnostics $diagnostics): array
+    private function parseSubscriptionConfigs(string $url, ExternalSubscriptionPullDiagnostics $diagnostics, ?int $serverId): array
     {
-        $response = Http::withHeaders(ExternalSubscriptionPullHeaders::HEADERS)
-            ->timeout(20)
-            ->get(ExternalSubscriptionPullHeaders::urlWithHwid($url));
+        $response = $this->fetcher->get($url, $serverId);
 
         if ($response->status() === 304) {
             throw new ExternalSubscriptionNotModified;

@@ -67,26 +67,47 @@ final class SubscriptionHealthOverview
         });
     }
 
-    /** @return list<string> HTML messages under Telegram's size limit */
-    public function telegramMessages(bool $freshOnly): array
+    /** @return list<array{name:string,healthy:int,total:int,rows:array}> */
+    public function summarySections(bool $freshOnly): array
     {
-        $messages = [];
-        foreach ($this->subscriptions($freshOnly) as $subscription) {
+        return array_map(function (array $subscription): array {
             $profiles = collect($subscription['profiles']);
-            $ok = $profiles->where('status', 'healthy')->count();
-            $header = '<b>Подписка '.e($subscription['name']).'</b> '.$ok.'/'.$profiles->count();
-            $lines = [$header];
+            $rows = [];
             if ($subscription['issue'] !== null || $profiles->isEmpty()) {
-                $lines[] = '⚠️ '.e($subscription['issue']['error'] ?? 'Нет результатов проверки');
+                $rows[] = [
+                    'name' => $subscription['issue']['error'] ?? 'Нет результатов проверки',
+                    'status' => 'warning', 'healthy' => null, 'total' => null,
+                ];
             }
             foreach ($profiles->groupBy('group') as $group => $members) {
                 $healthy = $members->where('status', 'healthy')->count();
                 if ($healthy === $members->count()) {
                     continue;
                 }
-                $unhealthy = $members->where('status', 'unhealthy')->count();
-                $emoji = $unhealthy === $members->count() ? '❌' : '⚠️';
-                $lines[] = $emoji.' '.e($group).' - '.$healthy.'/'.$members->count();
+                $rows[] = [
+                    'name' => $group, 'healthy' => $healthy, 'total' => $members->count(),
+                    'status' => $members->where('status', 'unhealthy')->count() === $members->count() ? 'unhealthy' : 'warning',
+                ];
+            }
+
+            return [
+                'name' => $subscription['name'], 'healthy' => $profiles->where('status', 'healthy')->count(),
+                'total' => $profiles->count(), 'rows' => $rows,
+            ];
+        }, $this->subscriptions($freshOnly));
+    }
+
+    /** @return list<string> HTML messages under Telegram's size limit */
+    public function telegramMessages(bool $freshOnly): array
+    {
+        $messages = [];
+        foreach ($this->summarySections($freshOnly) as $subscription) {
+            $header = '<b>Подписка '.e($subscription['name']).'</b> '.$subscription['healthy'].'/'.$subscription['total'];
+            $lines = [$header];
+            foreach ($subscription['rows'] as $row) {
+                $emoji = $row['status'] === 'unhealthy' ? '❌' : '⚠️';
+                $count = $row['total'] === null ? '' : ' - '.$row['healthy'].'/'.$row['total'];
+                $lines[] = $emoji.' '.e($row['name']).$count;
             }
             $messages = [...$messages, ...$this->splitLines($lines, $header)];
         }

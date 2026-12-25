@@ -153,4 +153,69 @@ final class AssembledSubscriptionHealthTest extends TestCase
         $this->assertFalse(SubscriptionHealthExpectation::evaluate($blocked, ['status' => 200, 'outbound' => 'block'], $outbounds)['ok']);
         $this->assertTrue(SubscriptionHealthExpectation::evaluate($blocked, ['status' => null, 'outbound' => 'block'], $outbounds)['ok']);
     }
+    public function test_expected_xray_rejection_is_saved_without_reporting_an_application_exception(): void
+    {
+        \Illuminate\Support\Facades\Exceptions::fake();
+        \Illuminate\Support\Facades\Http::fake();
+        $type = $this->type('xray-invalid');
+        $token = fake()->uuid();
+        $key = str_repeat('d', 64);
+        SubscriptionProfileHealthCheck::query()->create([
+            'flow' => 'subscription:'.$type->id, 'profile_key' => $key,
+            'name' => 'Invalid geosite', 'status' => 'pending', 'run_token' => $token,
+        ]);
+        $job = new CheckAssembledSubscriptionProfileJob($type->id, $key, $token, 'json-profile', [
+            'outbounds' => [['tag' => 'direct', 'protocol' => 'freedom', 'settings' => (object) []]],
+            'routing' => ['rules' => [['type' => 'field', 'domain' => ['geosite:oksana-test-never-exists'], 'outboundTag' => 'direct']]],
+        ], [['name' => 'Telegram', 'url' => 'https://telegram.org/', 'expectation' => 'open']]);
+
+        app()->call([$job, 'handle']);
+        $row = SubscriptionProfileHealthCheck::query()->where('profile_key', $key)->sole();
+        $this->assertSame('unhealthy', $row->status);
+        $this->assertStringContainsString('geosite:oksana-test-never-exists', $row->error);
+        $this->assertStringContainsString('geosite.dat', $row->error);
+        $this->assertNotNull($row->checked_at);
+        \Illuminate\Support\Facades\Exceptions::assertNothingReported();
+        \Illuminate\Support\Facades\Http::assertNothingSent();
+    }
+
+    public function test_summary_job_sends_png_and_renderer_preserves_every_group_across_pages(): void
+    {
+        Queue::fake();
+        config(['services.telegram.dev_chat_id' => 'test-only']);
+        SubscriptionType::query()->update(['is_active' => false]);
+        $type = $this->type('summary-image');
+        foreach (['Germany' => 'unhealthy', 'Netherlands' => 'warning', 'Healthy' => 'healthy'] as $group => $status) {
+            SubscriptionProfileHealthCheck::query()->create([
+                'flow' => 'subscription:'.$type->id, 'profile_key' => hash('sha256', $group),
+                'name' => $group, 'group_name' => $group, 'status' => $status, 'checked_at' => now(),
+            ]);
+        }
+        $sections = app(SubscriptionHealthOverview::class)->summarySections(false);
+        $this->assertSame(1, $sections[0]['healthy']);
+        $this->assertSame(3, $sections[0]['total']);
+        $this->assertSame(['Germany', 'Netherlands'], array_column($sections[0]['rows'], 'name'));
+        app()->call([new \App\Jobs\SendSubscriptionHealthSummaryJob(includeStaleResults: true), 'handle']);
+
+        Queue::assertPushed(\App\Jobs\SendTelegramPhotoJob::class, function ($job): bool {
+            $png = base64_decode($job->base64Contents, true);
+            return is_string($png) && str_starts_with($png, "\x89PNG\r\n\x1a\n")
+                && $job->caption === 'Состояние подписок';
+        });
+        Queue::assertNotPushed(\App\Jobs\SendTelegramMessageJob::class);
+
+        $rows = array_map(fn (int $index): array => ['name' => 'Group '.$index, 'status' => 'warning', 'healthy' => 1, 'total' => 2], range(1, 40));
+        $images = app(\App\Services\HealthCheckSummaryImageRenderer::class)->render([
+            ['name' => 'Large subscription', 'healthy' => 40, 'total' => 80, 'rows' => $rows],
+        ], true);
+        $this->assertCount(2, $images);
+        foreach ($images as $png) {
+            $image = new \Imagick();
+            $image->readImageBlob($png);
+            $this->assertSame('PNG', $image->getImageFormat());
+            $this->assertSame(800, $image->getImageWidth());
+            $image->destroy();
+        }
+    }
+
 }

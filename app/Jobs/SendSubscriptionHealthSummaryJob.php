@@ -5,6 +5,10 @@ declare(strict_types=1);
 namespace App\Jobs;
 
 use App\Services\SubscriptionHealthOverview;
+use App\Services\HealthCheckSummaryImageRenderer;
+use App\Services\InboundHealthCheckSettings;
+use Illuminate\Support\Facades\Log;
+use Throwable;
 use App\Services\TelegramDevChatService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
@@ -28,24 +32,26 @@ final class SendSubscriptionHealthSummaryJob implements ShouldQueue, ShouldBeUni
         return 'subscription-health-failure-summary'.($this->includeStaleResults ? '-manual' : '');
     }
 
-    public function handle(TelegramDevChatService $devChat, SubscriptionHealthOverview $overview, \App\Services\InboundHealthCheckSettings $settings): void
+    public function handle(TelegramDevChatService $devChat, SubscriptionHealthOverview $overview, InboundHealthCheckSettings $settings, HealthCheckSummaryImageRenderer $renderer): void
     {
         if (! $this->includeStaleResults && ! $settings->enabled()) {
             return;
         }
 
-        $messages = $overview->telegramMessages(! $this->includeStaleResults);
-        // Combine small subscription blocks rather than sending one notification per subscription.
-        $message = '';
-        foreach ($messages as $block) {
-            if ($message !== '' && mb_strlen($message."\n\n".$block) > 3500) {
+        try {
+            $images = $renderer->render($overview->summarySections(! $this->includeStaleResults), $this->includeStaleResults);
+        } catch (Throwable $exception) {
+            // A missing font or image library must not suppress the monitoring summary.
+            Log::warning('Unable to render subscription health summary', ['exception' => $exception::class]);
+            foreach ($overview->telegramMessages(! $this->includeStaleResults) as $message) {
                 $devChat->send($message, 'HTML');
-                $message = '';
             }
-            $message .= ($message === '' ? '' : "\n\n").$block;
+            return;
         }
-        if ($message !== '') {
-            $devChat->send($message, 'HTML');
+
+        foreach ($images as $index => $image) {
+            $caption = 'Состояние подписок'.(count($images) > 1 ? ' ('.($index + 1).'/'.count($images).')' : '');
+            $devChat->sendPhoto($image, $caption);
         }
     }
 }

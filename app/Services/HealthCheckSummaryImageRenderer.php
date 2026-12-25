@@ -10,162 +10,128 @@ use ImagickPixel;
 
 final class HealthCheckSummaryImageRenderer
 {
-    private const WIDTH = 1040;
-    private const MARGIN = 32;
-    private const NAME_COLUMN_WIDTH = 480;
-    private const STATUS_COLUMN_WIDTH = 99;
-    private const HEADER_HEIGHT = 56;
-    private const ROW_HEIGHT = 50;
+    private const WIDTH = 800;
+    private const MARGIN = 28;
+    private const ROW_HEIGHT = 42;
+    private const HEADER_HEIGHT = 108;
     private const FONT = '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf';
     private const FONT_BOLD = '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf';
+    private const MAX_ROWS = 30;
 
-    /**
-     * @param array<string, array{direct:string,connect:string,connectV2:string,external:string,custom:string}> $rows
-     */
-    public function render(array $rows, bool $current, int $unhealthy, int $warnings): string
+    /** @return list<string> PNG pages, with no silent truncation */
+    public function render(array $sections, bool $current): array
     {
-        $rows = array_slice($rows, 0, 30, true);
-        $displayedRows = count($rows) + ($rows === [] ? 1 : 0);
-        $height = 210 + self::HEADER_HEIGHT + $displayedRows * self::ROW_HEIGHT;
+        return array_map(fn (array $rows): string => $this->renderPage($rows, $current), $this->pages($sections));
+    }
+
+    private function pages(array $sections): array
+    {
+        $pages = [];
+        $page = [];
+        foreach ($sections as $section) {
+            $header = [
+                'name' => 'Подписка '.$section['name'], 'healthy' => $section['healthy'],
+                'total' => $section['total'], 'heading' => true,
+                'status' => $section['total'] > 0 && $section['healthy'] === $section['total'] ? 'healthy' : 'warning',
+            ];
+            if (count($page) >= self::MAX_ROWS - 1) {
+                $pages[] = $page;
+                $page = [];
+            }
+            $page[] = $header;
+            foreach ($section['rows'] as $row) {
+                if (count($page) >= self::MAX_ROWS) {
+                    $pages[] = $page;
+                    $page = [$header];
+                }
+                $page[] = $row;
+            }
+        }
+        if ($page !== [] || $pages === []) {
+            $pages[] = $page === [] ? [['name' => 'Нет активных подписок для проверки', 'status' => 'warning', 'total' => null, 'healthy' => null]] : $page;
+        }
+
+        return $pages;
+    }
+
+    private function renderPage(array $rows, bool $current): string
+    {
+        $height = self::HEADER_HEIGHT + count($rows) * self::ROW_HEIGHT + 48;
         $image = new Imagick();
         $image->newImage(self::WIDTH, $height, new ImagickPixel('#f8fafc'));
         $image->setImageFormat('png');
-
         $draw = new ImagickDraw();
-        $draw->setFont(self::FONT);
         $draw->setTextAntialias(true);
         $draw->setStrokeAntialias(true);
 
-        $this->drawTitle($image, $draw, $current, $unhealthy, $warnings);
-        $this->drawTableHeader($image, $draw);
-        $this->drawRows($image, $draw, $rows);
-        $this->drawLegend($image, $draw, 158 + self::HEADER_HEIGHT + $displayedRows * self::ROW_HEIGHT + 32);
-
-        $contents = $image->getImageBlob();
-        $image->clear();
-        $image->destroy();
-
-        return $contents;
-    }
-
-    private function drawTitle(Imagick $image, ImagickDraw $draw, bool $current, int $unhealthy, int $warnings): void
-    {
-        $draw->setFont(self::FONT_BOLD);
-        $draw->setFontSize(31);
-        $draw->setFillColor(new ImagickPixel('#0f172a'));
-        $image->annotateImage($draw, self::MARGIN, 56, 0, 'Состояние VPN');
-
-        $draw->setFont(self::FONT);
-        $draw->setFontSize(18);
-        $draw->setFillColor(new ImagickPixel('#475569'));
-        $subtitle = $current ? 'Текущие сохранённые результаты' : 'Проверки за последние 30 минут';
-        $image->annotateImage($draw, self::MARGIN, 88, 0, $subtitle);
-
-        $draw->setFont(self::FONT_BOLD);
-        $draw->setFontSize(18);
-        $draw->setFillColor(new ImagickPixel('#b91c1c'));
-        $image->annotateImage($draw, self::MARGIN, 132, 0, '× Ошибки: '.$unhealthy);
-        $draw->setFillColor(new ImagickPixel('#b45309'));
-        $image->annotateImage($draw, self::MARGIN + 210, 132, 0, '! Нестабильно: '.$warnings);
-    }
-
-    private function drawTableHeader(Imagick $image, ImagickDraw $draw): void
-    {
-        $top = 158;
-        $left = self::MARGIN;
-        $this->drawRectangle($image, $left, $top, self::WIDTH - self::MARGIN, $top + self::HEADER_HEIGHT, '#1e293b', '#1e293b');
-
-        $draw->setFont(self::FONT_BOLD);
-        $draw->setFontSize(18);
-        $draw->setFillColor(new ImagickPixel('#ffffff'));
-        $image->annotateImage($draw, $left + 18, $top + 36, 0, 'Имя');
-
-        $headers = ['Dir', 'V1', 'V2', 'Ext', 'Cus'];
-        foreach ($headers as $index => $header) {
-            $centerX = $left + self::NAME_COLUMN_WIDTH + ($index * self::STATUS_COLUMN_WIDTH) + intdiv(self::STATUS_COLUMN_WIDTH, 2);
-            $draw->setTextAlignment(Imagick::ALIGN_CENTER);
-            $image->annotateImage($draw, $centerX, $top + 36, 0, $header);
-        }
-        $draw->setTextAlignment(Imagick::ALIGN_LEFT);
-    }
-
-    /** @param array<string, array{direct:string,connect:string,connectV2:string,external:string,custom:string}> $rows */
-    private function drawRows(Imagick $image, ImagickDraw $draw, array $rows): void
-    {
-        $keys = ['direct', 'connect', 'connectV2', 'external', 'custom'];
-        $items = $rows === [] ? ['Нет сохранённых результатов' => null] : $rows;
-
-        foreach (array_values($items) as $rowIndex => $row) {
-            $top = 158 + self::HEADER_HEIGHT + ($rowIndex * self::ROW_HEIGHT);
-            $left = self::MARGIN;
-            $background = $rowIndex % 2 === 0 ? '#ffffff' : '#f1f5f9';
-            $this->drawRectangle($image, $left, $top, self::WIDTH - self::MARGIN, $top + self::ROW_HEIGHT, $background, '#cbd5e1');
-
-            $draw->setFont(self::FONT);
-            $draw->setFontSize(19);
-            $draw->setFillColor(new ImagickPixel('#0f172a'));
-            $label = (string) array_keys($items)[$rowIndex];
-            $name = preg_replace('/[\x{1F1E6}-\x{1F1FF}]{2}\s*/u', '', $label) ?? $label;
-            $name = mb_strimwidth($name, 0, 40, '…');
-            $image->annotateImage($draw, $left + 18, $top + 32, 0, $name);
-
-            if ($row === null) {
-                continue;
+        try {
+            $this->text($image, $draw, self::MARGIN, 44, 'Состояние подписок', '#0f172a', 30, true);
+            $this->text($image, $draw, self::MARGIN, 76, $current ? 'Текущие результаты' : 'Проверки за последние 30 минут', '#64748b', 17);
+            foreach ($rows as $index => $row) {
+                $this->drawRow($image, $draw, $row, self::HEADER_HEIGHT + $index * self::ROW_HEIGHT);
             }
+            $this->text($image, $draw, self::MARGIN, $height - 20, '✓ Все прошли     ! Частично / нет данных     × Ошибка', '#64748b', 15);
 
-            foreach ($keys as $statusIndex => $key) {
-                $centerX = $left + self::NAME_COLUMN_WIDTH + ($statusIndex * self::STATUS_COLUMN_WIDTH) + intdiv(self::STATUS_COLUMN_WIDTH, 2);
-                $this->drawStatus($image, $draw, $centerX, $top + 25, $row[$key]);
-            }
+            return $image->getImageBlob();
+        } finally {
+            $draw->clear();
+            $image->clear();
+            $image->destroy();
         }
     }
 
-    private function drawStatus(Imagick $image, ImagickDraw $draw, int $centerX, int $centerY, string $status): void
+    private function drawRow(Imagick $image, ImagickDraw $draw, array $row, int $top): void
     {
-        [$glyph, $color, $background] = match ($status) {
-            'healthy' => ['✓', '#15803d', '#dcfce7'],
-            'warning' => ['!', '#b45309', '#fef3c7'],
-            'unhealthy' => ['×', '#b91c1c', '#fee2e2'],
-            'pending' => ['…', '#1d4ed8', '#dbeafe'],
-            'unsupported' => ['N/A', '#64748b', '#e2e8f0'],
-            default => ['—', '#64748b', '#e2e8f0'],
+        $heading = $row['heading'] ?? false;
+        [$glyph, $color] = match ($row['status']) {
+            'healthy' => ['✓', '#15803d'],
+            'unhealthy' => ['×', '#b91c1c'],
+            default => ['!', '#b45309'],
         };
+        $this->rectangle($image, self::MARGIN, $top, self::WIDTH - self::MARGIN, $top + self::ROW_HEIGHT,
+            $heading ? '#e2e8f0' : '#ffffff');
 
-        $shape = new ImagickDraw();
-        $shape->setFillColor(new ImagickPixel($background));
-        $shape->setStrokeColor(new ImagickPixel($background));
-        $shape->ellipse($centerX, $centerY, 18, 18, 0, 360);
-        $image->drawImage($shape);
-        $shape->clear();
-        $draw->setFont(self::FONT_BOLD);
-        $draw->setFontSize($glyph === 'N/A' ? 14 : 22);
-        $draw->setFillColor(new ImagickPixel($color));
-        $draw->setTextAlignment(Imagick::ALIGN_CENTER);
-        $image->annotateImage($draw, $centerX, $centerY + 8, 0, $glyph);
-        $draw->setTextAlignment(Imagick::ALIGN_LEFT);
+        $name = preg_replace('/[\x{1F1E6}-\x{1F1FF}]{2}\s*/u', '', (string) $row['name']) ?? $row['name'];
+        $name = $this->fitName($image, $draw, $name, $heading);
+        $this->text($image, $draw, $heading ? self::MARGIN + 12 : self::MARGIN + 38, $top + 28, $name, '#0f172a', $heading ? 19 : 17, $heading);
+        if (! $heading) {
+            $this->text($image, $draw, self::MARGIN + 14, $top + 28, $glyph, $color, 21, true);
+        }
+        if ($row['total'] !== null) {
+            $draw->setTextAlignment(Imagick::ALIGN_RIGHT);
+            $this->text($image, $draw, self::WIDTH - self::MARGIN - 14, $top + 28,
+                $row['healthy'].'/'.$row['total'], $color, 20, true);
+            $draw->setTextAlignment(Imagick::ALIGN_LEFT);
+        }
     }
 
-    private function drawLegend(Imagick $image, ImagickDraw $draw, int $top): void
+    private function fitName(Imagick $image, ImagickDraw $draw, string $name, bool $heading): string
     {
-        $draw->setFont(self::FONT);
-        $draw->setFontSize(16);
-        $draw->setFillColor(new ImagickPixel('#475569'));
-        $image->annotateImage($draw, self::MARGIN, $top, 0, '✓ Доступен    ! Нестабильно    × Ошибка    N/A Не поддерживается    — Нет данных');
+        $draw->setFont($heading ? self::FONT_BOLD : self::FONT);
+        $draw->setFontSize($heading ? 19 : 17);
+        $draw->setTextAlignment(Imagick::ALIGN_LEFT);
+        $limit = self::WIDTH - 2 * self::MARGIN - 150;
+        $short = mb_strimwidth($name, 0, 68, '…');
+        while (mb_strlen($short) > 1 && $image->queryFontMetrics($draw, $short)['textWidth'] > $limit) {
+            $short = mb_substr($short, 0, -2).'…';
+        }
+
+        return $short;
     }
 
-    private function drawRectangle(
-        Imagick $image,
-        int $left,
-        int $top,
-        int $right,
-        int $bottom,
-        string $fill,
-        string $stroke,
-    ): void
+    private function text(Imagick $image, ImagickDraw $draw, int $x, int $y, string $text, string $color, int $size, bool $bold = false): void
+    {
+        $draw->setFont($bold ? self::FONT_BOLD : self::FONT);
+        $draw->setFontSize($size);
+        $draw->setFillColor(new ImagickPixel($color));
+        $image->annotateImage($draw, $x, $y, 0, mb_scrub($text, 'UTF-8'));
+    }
+
+    private function rectangle(Imagick $image, int $left, int $top, int $right, int $bottom, string $fill): void
     {
         $shape = new ImagickDraw();
         $shape->setFillColor(new ImagickPixel($fill));
-        $shape->setStrokeColor(new ImagickPixel($stroke));
+        $shape->setStrokeColor(new ImagickPixel('#cbd5e1'));
         $shape->setStrokeWidth(1);
         $shape->rectangle($left, $top, $right, $bottom);
         $image->drawImage($shape);

@@ -21,6 +21,7 @@ use App\Jobs\SyncServerOnlineClientsJob;
 use App\Jobs\SyncServerUserStatsJob;
 use App\Models\Server;
 
+Schedule::command('geodata:build')->dailyAt('04:15')->withoutOverlapping();
 Schedule::command(CalculatePeersTraffic::class)->everyMinute();
 Schedule::command(RemoveOldTrafficLogs::class)->everyMinute();
 Schedule::command(PullVlessConfigs::class)->everyMinute();

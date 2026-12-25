@@ -7,6 +7,8 @@ defineOptions({ layout: AppLayout });
 const props = defineProps({
     create_url: String,
     geodata: { type: Array, default: () => [] },
+    builders: { type: Array, default: () => [] },
+    builder_create_url: String,
 });
 
 const deleteResource = (resource) => {
@@ -29,8 +31,25 @@ const usageCount = (resource) => resource.custom_configs_count
                 <h1>Геоданные Xray</h1>
                 <p>Источники GeoIP и GeoSite, доступные в JSON-профилях и внешних подписках.</p>
             </div>
-            <AppButton :href="props.create_url">Добавить источник</AppButton>
+            <div class="actions"><AppButton v-if="props.builder_create_url" :href="props.builder_create_url">Создать набор</AppButton><AppButton variant="secondary" :href="props.create_url">Добавить источник</AppButton></div>
         </div>
+
+        <template v-if="props.builder_create_url">
+            <h2>Собственные наборы</h2>
+            <table v-if="props.builders.length">
+                <thead><tr><th>Название</th><th>Версий</th><th>Опубликовано</th><th>Обновление</th><th></th></tr></thead>
+                <tbody>
+                    <tr v-for="builder in props.builders" :key="builder.id">
+                        <td><strong>{{ builder.name }}</strong><div v-if="builder.last_error" class="field-error">{{ builder.last_error }}</div></td>
+                        <td>{{ builder.versions_count }}</td><td>{{ builder.published_version?.slice(0, 12) || 'Черновик' }}</td>
+                        <td>{{ builder.auto_update ? 'Ежедневно' : 'Вручную' }}</td>
+                        <td><AppButton variant="secondary" :href="builder.edit_url">Настроить</AppButton></td>
+                    </tr>
+                </tbody>
+            </table>
+            <div v-else class="empty-state">Создайте первый набор GeoSite и GeoIP.</div>
+            <h2>Подключённые источники</h2>
+        </template>
 
         <table>
             <thead>
@@ -56,7 +75,7 @@ const usageCount = (resource) => resource.custom_configs_count
                     <td>
                         <div class="actions">
                             <AppButton variant="secondary" :href="resource.links.edit">Изменить</AppButton>
-                            <AppButton variant="danger" type="button" @click="deleteResource(resource)">Удалить</AppButton>
+                            <AppButton v-if="!resource.is_generated" variant="danger" type="button" @click="deleteResource(resource)">Удалить</AppButton>
                         </div>
                     </td>
                 </tr>

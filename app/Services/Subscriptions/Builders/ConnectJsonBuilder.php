@@ -408,6 +408,7 @@ class ConnectJsonBuilder implements SubscriptionBuilder
             ->firstWhere('client_key', $clientKey)?->geodata_id;
         $geodata = $this->settingsProvider->geodataFromSettings(
             $geodataId === null ? $customConfig->geodata : XrayRoutingGeodata::query()->find($geodataId),
+            $customConfig->id,
         );
 
         if ($geodata === null) {
@@ -508,7 +509,7 @@ class ConnectJsonBuilder implements SubscriptionBuilder
             ...array_filter([
                 'geodata' => $customConfig === null
                     ? $this->geodataForNode($node)
-                    : $this->settingsProvider->geodataFromSettings($this->geodataForClient($customConfig, $client)),
+                    : $this->settingsProvider->geodataFromSettings($this->geodataForClient($customConfig, $client), $customConfig->id),
             ]),
             'routing' => $customConfig === null
                 ? $this->settingsProvider->routing($subscriptionType, $xrayInboundId, $externalSubscriptionConfigId, $proxyId)
@@ -639,7 +640,7 @@ class ConnectJsonBuilder implements SubscriptionBuilder
 
         if ($customConfig !== null) {
             $profile['dns'] = $this->settingsProvider->dnsFromSettings($customConfig->dnsSettings);
-            $profile['geodata'] = $this->settingsProvider->geodataFromSettings($this->geodataForClient($customConfig, $client));
+            $profile['geodata'] = $this->settingsProvider->geodataFromSettings($this->geodataForClient($customConfig, $client), $customConfig->id);
             $hasExplicitRoutes = $customConfig->siteRoutings->where('is_active', true)
                 ->contains('pivot.mode', XrayCustomConfig::ROUTING_EXPLICIT);
             $primaryProxyTag = $hasExplicitRoutes ? $this->prepareStoredCustomOutbounds($profile) : null;

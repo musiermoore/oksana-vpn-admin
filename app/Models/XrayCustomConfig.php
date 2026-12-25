@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\MorphToMany;
 
 class XrayCustomConfig extends Model
@@ -67,6 +68,11 @@ class XrayCustomConfig extends Model
     public function geodata(): BelongsTo
     {
         return $this->belongsTo(XrayRoutingGeodata::class, 'geodata_id');
+    }
+
+    public function geodataTestGrant(): HasOne
+    {
+        return $this->hasOne(XrayGeodataTestGrant::class, 'profile_id');
     }
 
     public function userAssignments(): HasMany

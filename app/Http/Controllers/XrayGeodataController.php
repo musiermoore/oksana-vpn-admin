@@ -7,6 +7,7 @@ namespace App\Http\Controllers;
 use App\DTOs\XrayGeodata\XrayGeodataData;
 use App\Http\Requests\XrayGeodata\SaveXrayGeodataRequest;
 use App\Models\XrayRoutingGeodata;
+use App\Models\XrayGeodataBuilder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -16,7 +17,7 @@ class XrayGeodataController extends Controller
     public function index()
     {
         $geodata = XrayRoutingGeodata::query()
-            ->withCount(['customConfigs', 'externalSubscriptions', 'clientMappings'])
+            ->with(['builder:id,geodata_id', 'testGrant:id,resource_id,profile_id'])->withCount(['customConfigs', 'externalSubscriptions', 'clientMappings'])
             ->orderBy('name')
             ->orderBy('id')
             ->get()
@@ -26,6 +27,13 @@ class XrayGeodataController extends Controller
         return $this->inertia('XrayGeodata/Index', [
             'create_url' => route('xray-geodata.create'),
             'geodata' => $geodata,
+            'builder_create_url' => auth()->user()?->is_admin ? route('xray-geodata.builders.create') : null,
+            'builders' => auth()->user()?->is_admin ? XrayGeodataBuilder::query()->withCount('versions')->orderBy('name')->get()
+                ->map(fn (XrayGeodataBuilder $builder): array => [
+                    'id' => $builder->id, 'name' => $builder->name, 'published_version' => $builder->published_version,
+                    'versions_count' => $builder->versions_count, 'auto_update' => $builder->auto_update,
+                    'last_error' => $builder->last_error, 'edit_url' => route('xray-geodata.builders.edit', $builder),
+                ]) : [],
         ]);
     }
 
@@ -54,6 +62,12 @@ class XrayGeodataController extends Controller
 
     public function edit(XrayRoutingGeodata $xrayRoutingGeodata)
     {
+        if ($grant = $xrayRoutingGeodata->testGrant()->first()) {
+            return redirect()->route('xray-custom-configs.edit', $grant->profile_id);
+        }
+        if ($builder = $xrayRoutingGeodata->builder()->first()) {
+            return redirect()->route('xray-geodata.builders.edit', $builder);
+        }
         $xrayRoutingGeodata->loadCount(['customConfigs', 'externalSubscriptions', 'clientMappings']);
 
         return $this->inertia('XrayGeodata/Form', [
@@ -69,6 +83,9 @@ class XrayGeodataController extends Controller
     ): RedirectResponse {
         /** @var XrayGeodataData $data */
         $data = $request->toData();
+        if ($xrayRoutingGeodata->builder()->exists() || $xrayRoutingGeodata->testGrant()->exists()) {
+            return redirect()->back()->withErrors(['geodata' => 'Измените источник через конструктор.']);
+        }
         $xrayRoutingGeodata->fill($data->toModelAttributes())->save();
 
         return redirect()->back()->with('success', 'Источник геоданных обновлён.');
@@ -76,7 +93,7 @@ class XrayGeodataController extends Controller
 
     public function destroy(XrayRoutingGeodata $xrayRoutingGeodata): RedirectResponse
     {
-        if ($this->isInUse($xrayRoutingGeodata)) {
+        if ($xrayRoutingGeodata->builder()->exists() || $xrayRoutingGeodata->testGrant()->exists() || $this->isInUse($xrayRoutingGeodata)) {
             return redirect()->back()->withErrors([
                 'geodata' => 'Нельзя удалить источник геоданных, пока он выбран в конфигурациях или внешних подписках.',
             ]);
@@ -104,6 +121,8 @@ class XrayGeodataController extends Controller
             'geoip_url' => $resource->geoip_url,
             'geosite_url' => $resource->geosite_url,
             'is_active' => (bool) $resource->is_active,
+            'is_generated' => ($resource->relationLoaded('builder') && $resource->builder !== null)
+                || ($resource->relationLoaded('testGrant') && $resource->testGrant !== null),
             'custom_configs_count' => (int) $resource->custom_configs_count,
             'external_subscriptions_count' => (int) $resource->external_subscriptions_count,
             'client_mappings_count' => (int) $resource->client_mappings_count,

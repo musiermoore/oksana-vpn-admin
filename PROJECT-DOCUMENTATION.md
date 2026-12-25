@@ -102,6 +102,16 @@ The Network menu separates raw sources (Servers, Proxies, External subscriptions
 
 The additive configuration migration extends `xray_custom_configs` with `configuration_type`, `output_format`, `preserve_source_json` and `include_in_legacy`. Existing rows keep the previous custom JSON behavior. A subsequent additive migration stores protocol filters and external composition mode; typed external profiles with existing balancing groups retain combined behavior. New proxy and external sources default to no direct legacy publication. Existing raw server and proxy items are retained and labeled legacy. The subscription picker offers saved profiles and temporarily also direct external subscriptions; only explicitly selected sources are included. The user can filter active profiles and delete unreferenced stored profiles without deleting shared routing or sources. See [subscription-flow.md](docs/subscription-flow.md) for output eligibility and Free account rules.
 
+### Managed GeoSite and GeoIP
+
+The Network → Geodata constructor maintains draft definitions, inherits selected
+categories from allowlisted public sources and compiles custom domain/IP
+categories locally. Verified immutable versions may be explicitly published or
+restored as an existing selectable Xray geodata resource. Automated builds
+create drafts only and leave the last published version untouched. See
+[geodata-builder.md](docs/geodata-builder.md) for assembly, source rights,
+version selection and operational requirements.
+
 ### Xray Inbounds
 
 Xray/3x-ui inbound identifiers are normalized through the `xray_inbounds` table.

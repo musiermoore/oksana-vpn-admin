@@ -1,0 +1,15 @@
+include:youtube
+domain:accounts.youtube.com
+domain:googlevideo.com
+domain:jtvnw.net
+domain:sndcdn.com
+domain:soundcloud.com
+domain:spotify.com
+domain:spotifycdn.com
+domain:ttvnw.net
+domain:twitch.tv
+domain:youtu.be
+domain:youtube-nocookie.com
+domain:youtube.com
+domain:youtubei.googleapis.com
+domain:ytimg.com

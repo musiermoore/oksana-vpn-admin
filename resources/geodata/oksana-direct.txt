@@ -1,0 +1,4 @@
+# Domestic destinations and local names. Keep the upstream whitelist separate:
+# it can include foreign/CDN addresses that should not globally bypass VPN.
+include:private
+include:category-ru

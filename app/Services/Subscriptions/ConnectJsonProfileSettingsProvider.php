@@ -122,6 +122,7 @@ class ConnectJsonProfileSettingsProvider
             ->map(fn (mixed $asset): ?array => is_array($asset)
                 && is_string($asset['url'] ?? null)
                 && is_string($asset['file'] ?? null)
+                && ! str_contains((string) parse_url($asset['url'], PHP_URL_PATH), '/geodata-test-assets/')
                     ? [
                         'url' => $asset['url'],
                         'file' => $asset['file'],
@@ -145,13 +146,16 @@ class ConnectJsonProfileSettingsProvider
     /**
      * @return array<string, mixed>|null
      */
-    public function geodataFromSettings(?XrayRoutingGeodata $geodata): ?array
+    public function geodataFromSettings(?XrayRoutingGeodata $geodata, ?int $profileId = null): ?array
     {
-        return $this->geodataFromAssets($geodata?->assets);
+        $allowPrivate = $geodata !== null && ! $geodata->is_active && $profileId !== null
+            && $geodata->testGrant()->where('profile_id', $profileId)->where('expires_at', '>', now())->exists();
+
+        return $this->geodataFromAssets($geodata?->assets, $allowPrivate);
     }
 
     /** @param array<string, mixed>|null $assets */
-    public function geodataFromAssets(?array $assets): ?array
+    public function geodataFromAssets(?array $assets, bool $allowPrivate = false): ?array
     {
         if ($assets === null || $assets === []) {
             return null;
@@ -160,7 +164,8 @@ class ConnectJsonProfileSettingsProvider
         $xrayAssets = collect($assets)
             ->filter(fn (mixed $asset): bool => is_array($asset)
                 && is_string($asset['url'] ?? null)
-                && is_string($asset['file'] ?? null))
+                && is_string($asset['file'] ?? null)
+                && ($allowPrivate || ! str_contains((string) parse_url($asset['url'], PHP_URL_PATH), '/geodata-test-assets/')))
             ->map(fn (array $asset): array => [
                 'url' => $asset['url'],
                 'file' => $asset['file'],

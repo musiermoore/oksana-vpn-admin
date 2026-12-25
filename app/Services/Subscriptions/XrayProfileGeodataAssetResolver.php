@@ -115,7 +115,7 @@ final class XrayProfileGeodataAssetResolver
     /** @param array<string, array<string, string>> $preparedAssets @return array<string, array<string, string>> */
     private function prepareMissingAssets(array $profile, array $preparedAssets): array
     {
-        $fallbackGeodata = XrayRoutingGeodata::query()->active()->latest('id')->first();
+        $fallbackGeodata = XrayRoutingGeodata::query()->active()->whereDoesntHave('builder')->latest('id')->first();
 
         foreach ($this->requiredAssets($profile) as $assetName) {
             if (isset($preparedAssets[$assetName])) {

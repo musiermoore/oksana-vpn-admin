@@ -1,0 +1,2 @@
+# Optional IP-check domain, through VPN only when explicitly selected.
+domain:myip.com

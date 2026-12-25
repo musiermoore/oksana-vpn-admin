@@ -1,0 +1,5 @@
+include:oksana-social
+include:oksana-ai
+include:oksana-dev
+include:oksana-media
+include:oksana-tools

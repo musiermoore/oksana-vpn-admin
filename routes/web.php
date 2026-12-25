@@ -54,6 +54,9 @@ use App\Http\Controllers\XraySiteRoutingController;
 use App\Http\Controllers\XrayInboundHealthController;
 use App\Http\Controllers\XrayGlobalConfigController;
 use App\Http\Controllers\XrayGeodataController;
+use App\Http\Controllers\XrayGeodataBuilderController;
+use App\Http\Controllers\XrayGeodataDownloadController;
+use App\Http\Controllers\XrayGeodataTestDownloadController;
 use App\Http\Controllers\XuiDebugController;
 use App\Http\Controllers\SubscriptionDebugController;
 use App\Http\Controllers\SubscriptionOutputController;
@@ -64,6 +67,16 @@ use Illuminate\Support\Facades\Route;
 
 Route::get('subscription-debug', [SubscriptionDebugController::class, 'index'])
     ->name('subscription-debug.index');
+
+Route::get('geodata-assets/{xrayGeodataBuilder}/{version}/{file}', XrayGeodataDownloadController::class)
+    ->where('version', '[a-f0-9]{64}')
+    ->whereIn('file', ['geosite.dat', 'geoip.dat'])
+    ->name('xray-geodata.download');
+
+Route::get('geodata-test-assets/{grant}/{file}', XrayGeodataTestDownloadController::class)
+    ->whereIn('file', ['geosite.dat', 'geoip.dat'])
+    ->middleware(['signed:relative', 'throttle:60,1'])
+    ->name('xray-geodata.test-download');
 
 Route::middleware([BasicAuth::class, 'guest'])->group(function () {
     Route::get('login', [AuthController::class, 'create'])->name('login');
@@ -222,6 +235,14 @@ Route::middleware('auth')->group(function () {
         ->name('xray-dns-settings.update');
     Route::get('xray-geodata', [XrayGeodataController::class, 'index'])
         ->name('xray-geodata.index');
+    Route::get('xray-geodata/builders/create', [XrayGeodataBuilderController::class, 'create'])->name('xray-geodata.builders.create');
+    Route::get('xray-geodata/builders/sources/{sourceKey}', [XrayGeodataBuilderController::class, 'source'])->name('xray-geodata.builders.source');
+    Route::post('xray-geodata/builders', [XrayGeodataBuilderController::class, 'store'])->name('xray-geodata.builders.store');
+    Route::get('xray-geodata/builders/{xrayGeodataBuilder}/edit', [XrayGeodataBuilderController::class, 'edit'])->name('xray-geodata.builders.edit');
+    Route::put('xray-geodata/builders/{xrayGeodataBuilder}', [XrayGeodataBuilderController::class, 'update'])->name('xray-geodata.builders.update');
+    Route::post('xray-geodata/builders/{xrayGeodataBuilder}/build', [XrayGeodataBuilderController::class, 'build'])->name('xray-geodata.builders.build');
+    Route::post('xray-geodata/builders/{xrayGeodataBuilder}/versions/{version}/publish', [XrayGeodataBuilderController::class, 'publish'])->where('version', '[a-f0-9]{64}')->name('xray-geodata.builders.publish');
+    Route::get('xray-geodata/builders/{xrayGeodataBuilder}/versions/{version}', [XrayGeodataBuilderController::class, 'manifest'])->where('version', '[a-f0-9]{64}')->name('xray-geodata.builders.manifest');
     Route::get('xray-geodata/create', [XrayGeodataController::class, 'create'])
         ->name('xray-geodata.create');
     Route::post('xray-geodata', [XrayGeodataController::class, 'store'])

@@ -7,6 +7,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class XrayRoutingGeodata extends Model
 {
@@ -24,6 +25,16 @@ class XrayRoutingGeodata extends Model
     public function scopeActive(Builder $query): Builder
     {
         return $query->where('is_active', true);
+    }
+
+    public function builder(): HasOne
+    {
+        return $this->hasOne(XrayGeodataBuilder::class, 'geodata_id');
+    }
+
+    public function testGrant(): HasOne
+    {
+        return $this->hasOne(XrayGeodataTestGrant::class, 'resource_id');
     }
 
     public function customConfigs(): HasMany

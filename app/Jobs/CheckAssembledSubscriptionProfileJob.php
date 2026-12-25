@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Jobs;
 
 use App\DTOs\Subscription\NormalizedNode;
+use App\Exceptions\XrayProbeFailure;
 use App\Models\SubscriptionProfileHealthCheck;
 use App\Models\SubscriptionType;
 use App\Services\InboundHealthCheckSettings;
@@ -52,6 +53,8 @@ final class CheckAssembledSubscriptionProfileJob implements ShouldQueue, ShouldB
             $result = $this->mode === 'json-profile'
                 ? $probe->checkJsonProfile($this->subject, $this->tests)
                 : $probe->checkConnectNode($this->subject, $this->tests);
+        } catch (XrayProbeFailure $exception) {
+            $result = ['status' => 'unhealthy', 'results' => [], 'error' => $exception->getMessage()];
         } catch (Throwable $exception) {
             report($exception);
             $result = ['status' => 'unhealthy', 'results' => [], 'error' => 'Не удалось запустить проверку профиля.'];

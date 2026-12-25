@@ -4,15 +4,15 @@ declare(strict_types=1);
 
 namespace App\Services;
 
-use App\Models\XrayInboundHealthCheck;
+use App\Exceptions\XrayProbeFailure;
 use App\Services\Subscriptions\XrayProfileGeodataAssetResolver;
 use App\Services\Subscriptions\XrayJsonProfileNormalizer;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Str;
 use RuntimeException;
 use Symfony\Component\Process\Process;
+use Symfony\Component\Process\Exception\ProcessTimedOutException;
 
 final class XrayTunnelProbeRunner
 {
@@ -45,7 +45,7 @@ final class XrayTunnelProbeRunner
         $profile['log'] = ['access' => $accessPath, 'loglevel' => 'warning'];
         $configPath = null;
         try {
-            $preparedAssets = $this->profileGeodataAssets->prepareProfile($profile);
+            $preparedAssets = $this->prepareAssets($profile);
             $profile = $this->profileNormalizer->normalizeProfile($profile);
             $configPath = $this->writeConfig($profile, $proxyPort);
             return $this->probeTargets(
@@ -101,10 +101,14 @@ final class XrayTunnelProbeRunner
         $validation = new Process([$binary, 'run', '-test', '-format=json', '-c', $configPath]);
         $this->configureAssetDirectory($validation, $useManagedAssetDirectory);
         $validation->setTimeout(15);
-        $validation->run();
+        try {
+            $validation->run();
+        } catch (ProcessTimedOutException $exception) {
+            throw new XrayProbeFailure('Истекло время проверки конфигурации Xray.', previous: $exception);
+        }
 
         if (! $validation->isSuccessful()) {
-            throw new RuntimeException($this->validationError($validation));
+            throw XrayProbeFailure::rejected($validation->getErrorOutput().$validation->getOutput());
         }
 
         $process = new Process([$binary, 'run', '-format=json', '-c', $configPath]);
@@ -117,7 +121,7 @@ final class XrayTunnelProbeRunner
             $results = [];
             foreach ($tests as $index => $test) {
                 if (! $process->isRunning()) {
-                    throw new RuntimeException('Xray завершил работу во время проверки.');
+                    throw new XrayProbeFailure('Xray завершил работу во время проверки.');
                 }
                 $result = $this->probeTarget($test['url'], $proxyPort, $targetTimeoutSeconds, $accessPath);
                 $results[$index.' '.$test['name']] = SubscriptionHealthExpectation::evaluate($test, $result, $outbounds);
@@ -133,7 +137,7 @@ final class XrayTunnelProbeRunner
     {
         for ($attempt = 0; $attempt < 30; $attempt++) {
             if (! $process->isRunning()) {
-                throw new RuntimeException('Xray завершил работу до запуска локального прокси: '.Str::limit(trim($process->getErrorOutput()), 500));
+                throw new XrayProbeFailure('Xray завершил работу до запуска локального прокси.');
             }
 
             $socket = @fsockopen('127.0.0.1', $proxyPort, $errorCode, $errorMessage, 0.2);
@@ -147,7 +151,7 @@ final class XrayTunnelProbeRunner
             usleep(100_000);
         }
 
-        throw new RuntimeException('Xray не запустил локальный прокси SOCKS.');
+        throw new XrayProbeFailure('Xray не запустил локальный прокси SOCKS.');
     }
 
     /** @return array<string, mixed> */
@@ -191,29 +195,17 @@ final class XrayTunnelProbeRunner
         return (int) substr((string) $address, strrpos((string) $address, ':') + 1);
     }
 
-    private function validationError(Process $validation): string
+    private function prepareAssets(array $profile): array
     {
-        $output = trim($validation->getErrorOutput().$validation->getOutput());
-        $failure = Str::after($output, 'Failed to start: ');
-        $failure = $failure !== $output ? $failure : $output;
-        $failure = preg_replace('/\[\/tmp\/inbound-health-xray-[^]]+\]/', '[temporary config]', $failure) ?? $failure;
-        $failure = preg_replace('/\s+/', ' ', $failure) ?? $failure;
-        $lowerFailure = mb_strtolower($failure);
-        $isGeodataFailure = str_contains($lowerFailure, 'geodata')
-            || str_contains($lowerFailure, 'geoip')
-            || str_contains($lowerFailure, 'geosite');
+        try {
+            return $this->profileGeodataAssets->prepareProfile($profile);
+        } catch (RuntimeException $exception) {
+            if (preg_match('/^(?:Failed to download routing|Routing) (geoip|geosite)\.dat/i', $exception->getMessage(), $matches) === 1) {
+                throw new XrayProbeFailure('Не удалось получить '.$matches[1].'.dat. Проверьте ссылку и доступность набора геоданных.', previous: $exception);
+            }
 
-        if (mb_strlen($failure) > 220) {
-            $failure = mb_substr($failure, 0, 90).' … '.mb_substr($failure, -110);
+            throw $exception;
         }
-
-        $message = 'Xray rejected the generated profile: '.$failure;
-
-        if ($isGeodataFailure) {
-            $message .= ' Check the generated routing rules and required geoip.dat/geosite.dat assets.';
-        }
-
-        return $message;
     }
 
     private function configureAssetDirectory(Process $process, bool $useManagedAssetDirectory): void

@@ -11,7 +11,7 @@ use App\Models\XrayInbound;
 use App\Services\Subscriptions\Builders\ConnectJsonBuilder;
 use App\Services\Subscriptions\SubscriptionBuilderFactory;
 use App\Services\Subscriptions\SubscriptionUriParser;
-use RuntimeException;
+use App\Exceptions\XrayProbeFailure;
 use Symfony\Component\Process\Process;
 
 final class XrayInboundProbeRunner
@@ -44,7 +44,7 @@ final class XrayInboundProbeRunner
         $parsed = $this->uriParser->parse($uri);
 
         if (! is_array($parsed)) {
-            throw new RuntimeException('Не удалось преобразовать протокол входящего узла в ссылку клиента.');
+            throw new XrayProbeFailure('Не удалось преобразовать протокол входящего узла в ссылку клиента.');
         }
 
         $node = new NormalizedNode(
@@ -112,7 +112,7 @@ final class XrayInboundProbeRunner
     public function checkGeneratedProfile(array $profile, ?array $tests = null): array
     {
         if (! is_array($profile['outbounds'] ?? null) || $profile['outbounds'] === []) {
-            throw new RuntimeException('В созданном профиле подписки нет исходящих подключений Xray.');
+            throw new XrayProbeFailure('В созданном профиле подписки нет исходящих подключений Xray.');
         }
 
         return $this->tunnelProbe->runProfile($profile, 5, $tests);
@@ -125,7 +125,7 @@ final class XrayInboundProbeRunner
         $uri = is_string($decoded) ? trim($decoded) : '';
 
         if ($uri === '' || str_contains($uri, "\n")) {
-            throw new RuntimeException('Не удалось получить ссылку клиента из подписки /connect.');
+            throw new XrayProbeFailure('Не удалось получить ссылку клиента из подписки /connect.');
         }
 
         return $uri;
@@ -153,7 +153,7 @@ final class XrayInboundProbeRunner
         $profile = is_array($profiles) ? ($profiles[0] ?? null) : null;
 
         if (! is_array($profile) || ! is_array($profile['outbounds'] ?? null) || ($profile['outbounds'][0] ?? null) === null) {
-            throw new RuntimeException('В созданном профиле подписки нет исходящего подключения Xray.');
+            throw new XrayProbeFailure('В созданном профиле подписки нет исходящего подключения Xray.');
         }
 
         return $profile;

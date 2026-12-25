@@ -6,12 +6,14 @@ const props = defineProps({
     type: { type: Object, default: null },
     catalog: { type: Array, default: () => [] },
     freeSourceAccounts: { type: Array, default: () => [] },
+    defaultResponseHeaders: { type: Array, default: () => [] },
 });
 
 const page = usePage();
 const errors = computed(() => page.props.errors ?? {});
+const copyHeaders = (headers) => (headers ?? props.defaultResponseHeaders).map((header) => ({ ...header }));
 const localType = ref(props.type
-    ? { ...props.type, items: props.type.items.map((item) => ({ ...item })) }
+    ? { ...props.type, response_headers: copyHeaders(props.type.response_headers), items: props.type.items.map((item) => ({ ...item })) }
     : {
         id: null,
         name: '',
@@ -23,6 +25,7 @@ const localType = ref(props.type
         free_source_user_id: null,
         show_expired_placeholder: true,
         is_system: false,
+        response_headers: copyHeaders(),
         items: [],
     });
 const isEdit = computed(() => Number(localType.value.id) > 0);
@@ -41,7 +44,7 @@ const previewError = ref('');
 
 watch(() => props.type, (type) => {
     if (type) {
-        localType.value = { ...type, items: type.items.map((item) => ({ ...item })) };
+        localType.value = { ...type, response_headers: copyHeaders(type.response_headers), items: type.items.map((item) => ({ ...item })) };
     }
 });
 
@@ -240,6 +243,7 @@ const saveType = () => {
         requires_user_token: Boolean(localType.value.requires_user_token),
         show_expired_placeholder: Boolean(localType.value.show_expired_placeholder),
         items: selectedItems.value.map(orderedItemData),
+        response_headers: localType.value.response_headers.map(({ name, value }) => ({ name: name.trim(), value: value?.trim() || null })),
     };
     saving.value = true;
     const options = { preserveScroll: true, onFinish: () => { saving.value = false; } };
@@ -539,7 +543,46 @@ watch(previewRequest, (request, previousRequest, onCleanup) => {
     <section class="page-card stack">
         <div class="page-header">
             <div>
-                <h2>3. Предпросмотр для пользователя</h2>
+                <h2>3. Заголовки ответа</h2>
+                <p>Настройте название в приложении, частоту обновления, ссылки на бота, сайт и дополнительные заголовки клиента.</p>
+            </div>
+            <div class="page-actions">
+                <AppButton variant="secondary" type="button" @click="localType.response_headers = copyHeaders()">По умолчанию</AppButton>
+                <AppButton variant="secondary" type="button" :disabled="localType.response_headers.length >= 20"
+                    @click="localType.response_headers.push({ name: '', value: '' })">Добавить заголовок</AppButton>
+            </div>
+        </div>
+        <p class="hint">Без Profile-Title используется название подписки, без Profile-Update-Interval — 24 часа. Данные трафика, срок действия и лимиты устройств рассчитываются автоматически.</p>
+        <div class="header-suggestions">
+            <AppButton v-for="name in ['Profile-Title', 'Profile-Update-Interval', 'Support-Url', 'Profile-Web-Page-Url', 'Announce-Url', 'Bot-Url', 'Telegram-Url']"
+                :key="name" variant="ghost" size="small" type="button"
+                :disabled="localType.response_headers.length >= 20 || localType.response_headers.some(header => header.name.toLowerCase() === name.toLowerCase())"
+                @click="localType.response_headers.push({ name, value: '' })">+ {{ name }}</AppButton>
+        </div>
+        <div v-if="!localType.response_headers.length" class="hint">Дополнительных заголовков нет.</div>
+        <div v-for="(header, index) in localType.response_headers" :key="index" class="response-header-row">
+            <label class="field">
+                <span>Заголовок</span>
+                <AppInput v-model="header.name" maxlength="80" placeholder="X-Profile-Example" />
+                <small v-if="errors['response_headers.' + index + '.name']" class="field-error">{{ errors['response_headers.' + index + '.name'] }}</small>
+            </label>
+            <label class="field">
+                <span>Значение</span>
+                <AppInput v-model="header.value" maxlength="1024" :placeholder="header.name.toLowerCase() === 'profile-update-interval' ? '1–168 часов' : 'Значение или ссылка'" />
+                <small v-if="errors['response_headers.' + index + '.value']" class="field-error">{{ errors['response_headers.' + index + '.value'] }}</small>
+            </label>
+            <AppButton variant="danger" type="button" @click="localType.response_headers.splice(index, 1)" title="Удалить заголовок">
+                <i class="pi pi-trash" aria-hidden="true"></i>
+            </AppButton>
+        </div>
+        <p v-if="errors.response_headers" class="field-error">{{ errors.response_headers }}</p>
+        <p class="hint">Разрешены заголовки метаданных профиля и приложения. Служебные HTTP-заголовки, Cookie, трафик и лимиты устройств менять нельзя. Пустое значение не отправляется.</p>
+    </section>
+
+    <section class="page-card stack">
+        <div class="page-header">
+            <div>
+                <h2>4. Предпросмотр для пользователя</h2>
                 <p>Предпросмотр использует текущий состав и порядок, даже если изменения ещё не сохранены.</p>
             </div>
         </div>
@@ -640,6 +683,11 @@ watch(previewRequest, (request, previousRequest, onCleanup) => {
 </template>
 
 <style scoped>
+.response-header-row { display: grid; grid-template-columns: minmax(12rem, 1fr) minmax(12rem, 2fr) auto; gap: .75rem; align-items: start; }
+.response-header-row > :last-child { margin-top: 1.4rem; }
+.header-suggestions { display: flex; flex-wrap: wrap; gap: .25rem; }
+@media (max-width: 700px) { .response-header-row { grid-template-columns: 1fr; } .response-header-row > :last-child { margin-top: 0; justify-self: end; } }
+
 .page-actions,
 .form-footer {
     display: flex;

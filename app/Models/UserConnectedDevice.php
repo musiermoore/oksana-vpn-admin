@@ -17,6 +17,7 @@ class UserConnectedDevice extends Model
         'label',
         'device',
         'user_agent',
+        'client_version',
         'user_agent_hash',
         'ip_address',
         'first_connection_at',

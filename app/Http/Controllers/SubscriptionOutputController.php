@@ -7,6 +7,7 @@ namespace App\Http\Controllers;
 use App\Models\SubscriptionType;
 use App\Models\User;
 use App\Services\SubscriptionMetadataService;
+use App\Services\SubscriptionResponseHeaders;
 use App\Services\Subscriptions\SubscriptionTypeBuilderService;
 use App\Services\UserConnectedDeviceService;
 use Illuminate\Http\Request;
@@ -41,7 +42,7 @@ final class SubscriptionOutputController extends Controller
                 $response->header($name, $value);
             }
 
-            return $response;
+            return $this->applyConfiguredHeaders($response, $subscriptionType);
         }
 
         $user = User::query()
@@ -51,7 +52,7 @@ final class SubscriptionOutputController extends Controller
         abort_unless($user instanceof User, 404);
 
         $request->setUserResolver(static fn (): User => $user);
-        $devices->recordConnection($user, $request);
+        $devices->recordConnection($user, $request, 'sub.'.$subscriptionType->slug);
 
         $subscription = $builder->build(
             $user,
@@ -67,6 +68,15 @@ final class SubscriptionOutputController extends Controller
             (string) $subscriptionType->name,
         ) as $name => $value) {
             $response->header($name, $value);
+        }
+
+        return $this->applyConfiguredHeaders($response, $subscriptionType);
+    }
+
+    private function applyConfiguredHeaders(Response $response, SubscriptionType $type): Response
+    {
+        foreach (SubscriptionResponseHeaders::values($type->response_headers) as $name => $value) {
+            $response->headers->set($name, $value);
         }
 
         return $response;

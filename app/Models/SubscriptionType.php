@@ -48,6 +48,7 @@ final class SubscriptionType extends Model
         'show_expired_placeholder',
         'health_tests',
         'health_overrides',
+        'response_headers',
     ];
 
     protected function casts(): array
@@ -56,6 +57,7 @@ final class SubscriptionType extends Model
             'is_active' => 'boolean',
             'health_tests' => 'array',
             'health_overrides' => 'array',
+            'response_headers' => 'array',
             'requires_user_token' => 'boolean',
             'show_expired_placeholder' => 'boolean',
             'is_system' => 'boolean',

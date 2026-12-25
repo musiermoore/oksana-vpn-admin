@@ -21,9 +21,10 @@ final class SubscriptionTypeData extends Data
         public bool $showExpiredPlaceholder,
         public array $items,
         public ?int $freeSourceUserId = null,
+        public ?array $responseHeaders = null,
     ) {}
 
-    /** @return array{name:string,slug:string,kind:string,format:string,is_active:bool,requires_user_token:bool,show_expired_placeholder:bool,free_source_user_id:?int} */
+    /** @return array{name:string,slug:string,kind:string,format:string,is_active:bool,requires_user_token:bool,show_expired_placeholder:bool,free_source_user_id:?int,response_headers?:array} */
     public function toModelAttributes(): array
     {
         return [
@@ -35,6 +36,7 @@ final class SubscriptionTypeData extends Data
             'is_active' => $this->isActive,
             'requires_user_token' => $this->requiresUserToken,
             'show_expired_placeholder' => $this->showExpiredPlaceholder,
+            ...($this->responseHeaders !== null ? ['response_headers' => $this->responseHeaders] : []),
         ];
     }
 }

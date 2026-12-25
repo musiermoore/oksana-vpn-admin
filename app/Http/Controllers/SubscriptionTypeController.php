@@ -14,6 +14,7 @@ use App\Models\User;
 use App\Models\VlessExternalSubscription;
 use App\Models\XrayCustomConfig;
 use App\Services\Crud\SubscriptionTypeCrudService;
+use App\Services\SubscriptionResponseHeaders;
 use App\Services\Subscriptions\StaticFreeXrayProfiles;
 use App\Services\Subscriptions\SubscriptionTypePreviewService;
 use Illuminate\Http\JsonResponse;
@@ -50,6 +51,7 @@ final class SubscriptionTypeController extends Controller
         return $this->inertia('SubscriptionTypes/Create', [
             'catalog' => $this->sourceCatalog($staticFreeXray),
             'free_source_accounts' => $this->freeSourceAccounts(),
+            'default_response_headers' => SubscriptionResponseHeaders::defaults(),
         ]);
     }
 
@@ -59,6 +61,7 @@ final class SubscriptionTypeController extends Controller
             'type' => $this->typeData($subscriptionType->load('items')),
             'catalog' => $this->sourceCatalog($staticFreeXray, $subscriptionType),
             'free_source_accounts' => $this->freeSourceAccounts(),
+            'default_response_headers' => SubscriptionResponseHeaders::defaults(),
         ]);
     }
 
@@ -129,6 +132,7 @@ final class SubscriptionTypeController extends Controller
             'requires_user_token' => (bool) $type->requires_user_token,
             'free_source_user_id' => $type->free_source_user_id,
             'show_expired_placeholder' => (bool) $type->show_expired_placeholder,
+            'response_headers' => $type->response_headers ?? SubscriptionResponseHeaders::defaults(),
             'is_system' => (bool) $type->is_system,
             'items' => $type->items->map(fn ($item): array => [
                 'source_type' => (string) $item->source_type,

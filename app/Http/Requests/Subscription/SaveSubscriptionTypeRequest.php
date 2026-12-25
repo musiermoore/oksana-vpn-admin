@@ -9,6 +9,7 @@ use App\Http\Requests\DataFormRequest;
 use App\Http\Requests\Subscription\Concerns\ValidatesStaticSubscriptionSources;
 use App\Models\SubscriptionType;
 use App\Models\SubscriptionTypeItem;
+use App\Services\SubscriptionResponseHeaders;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
@@ -39,6 +40,21 @@ final class SaveSubscriptionTypeRequest extends DataFormRequest
             'requires_user_token' => ['required', 'boolean'],
             'free_source_user_id' => ['nullable', 'integer', 'min:1'],
             'show_expired_placeholder' => ['required', 'boolean'],
+            'response_headers' => ['sometimes', 'array', 'max:20'],
+            'response_headers.*' => ['required', 'array:name,value'],
+            'response_headers.*.name' => ['required', 'string', 'max:80', 'distinct:ignore_case',
+                function ($attribute, $value, $fail): void {
+                    if (! SubscriptionResponseHeaders::allowed((string) $value)) {
+                        $fail('Этот заголовок нельзя изменять. Используйте Profile-*, Hide-*, X-Profile-*, X-Oksana-* или X-Subscription-*.');
+                    }
+                }],
+            'response_headers.*.value' => ['nullable', 'string', 'max:1024',
+                function ($attribute, $value, $fail): void {
+                    $name = $this->input(str_replace('.value', '.name', $attribute));
+                    if (! SubscriptionResponseHeaders::valid((string) $name, (string) $value)) {
+                        $fail('Некорректное значение заголовка. Для ссылки нужен HTTP(S), для интервала — 1–168 часов.');
+                    }
+                }],
             'items' => ['present', 'array', 'max:500'],
             'items.*' => ['required', 'array:source_type,source_id,sort_order,is_free,is_enabled'],
             'items.*.source_type' => ['required', 'string', Rule::in(SubscriptionTypeItem::SOURCES)],

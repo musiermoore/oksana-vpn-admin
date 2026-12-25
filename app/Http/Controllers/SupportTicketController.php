@@ -98,6 +98,7 @@ class SupportTicketController extends Controller
                 'label' => $device->label,
                 'device' => $device->device,
                 'user_agent' => $device->user_agent,
+                'client_version' => $device->client_version,
                 'ip_address' => $device->ip_address,
                 'last_connection_at' => $device->last_connection_at?->toAtomString(),
                 'connection_route' => $device->connection_route,

@@ -15,7 +15,7 @@ class UserConnectedDeviceService
         private readonly UserConnectedDeviceRepository $devices,
     ) {}
 
-    public function recordConnection(User $user, Request $request): void
+    public function recordConnection(User $user, Request $request, ?string $connectionRoute = null): void
     {
         if ($request->boolean('skip_connection')) {
             return;
@@ -25,8 +25,10 @@ class UserConnectedDeviceService
             $userAgent = $this->normalizeUserAgent($request->userAgent());
             $now = now();
             $device = $this->resolveDevice($userAgent);
-            $userAgentHash = hash('sha256', $userAgent ?? '');
-            $connectionRoute = $this->resolveConnectionRoute($request);
+            $clientVersion = $this->oksanaVersion($userAgent);
+            // Preserve the established Desktop identity on the same route when the app is upgraded.
+            $userAgentHash = hash('sha256', $this->isOksana($userAgent) ? 'OksanaVPN-Desktop' : ($userAgent ?? ''));
+            $connectionRoute ??= $this->resolveConnectionRoute($request);
 
             $connectedDevice = $this->devices->findActiveByUserAgentHashAndRoute(
                 (int) $user->id,
@@ -39,6 +41,7 @@ class UserConnectedDeviceService
                     'user_id' => $user->id,
                     'device' => $device,
                     'user_agent' => $userAgent,
+                    'client_version' => $clientVersion,
                     'user_agent_hash' => $userAgentHash,
                     'ip_address' => $request->ip(),
                     'first_connection_at' => $now,
@@ -53,6 +56,7 @@ class UserConnectedDeviceService
             $connectedDevice->forceFill([
                 'device' => $device,
                 'user_agent' => $userAgent,
+                'client_version' => $clientVersion,
                 'ip_address' => $request->ip(),
                 'last_connection_at' => $now,
                 'connection_count' => (int) $connectedDevice->connection_count + 1,
@@ -84,6 +88,12 @@ class UserConnectedDeviceService
             return 'Unknown device';
         }
 
+        if ($this->isOksana($userAgent)) {
+            $version = $this->oksanaVersion($userAgent);
+
+            return 'OksanaVPN-Client'.($version !== null ? ' '.$version : '');
+        }
+
         $client = $this->resolveClient($userAgent);
         $platform = $this->resolvePlatform($userAgent);
 
@@ -92,6 +102,18 @@ class UserConnectedDeviceService
         }
 
         return trim(implode(' on ', array_filter([$client, $platform])));
+    }
+
+    private function isOksana(?string $userAgent): bool
+    {
+        return $userAgent === 'OksanaVPN-Desktop' || $userAgent === 'OksanaVPN-Client'
+            || $this->oksanaVersion($userAgent) !== null;
+    }
+
+    private function oksanaVersion(?string $userAgent): ?string
+    {
+        return preg_match('/^OksanaVPN-Client\/([0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?)$/D', $userAgent ?? '', $matches) === 1
+            && strlen($matches[1]) <= 64 ? $matches[1] : null;
     }
 
     private function resolveClient(string $userAgent): ?string

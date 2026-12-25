@@ -36,7 +36,9 @@ MIT sources: [RoscomVPN GeoSite](https://github.com/hydraponique/roscomvpn-geosi
 [V2Fly domain-list-community](https://github.com/v2fly/domain-list-community/blob/master/LICENSE).
 [RoscomVPN GeoIP](https://github.com/hydraponique/roscomvpn-geoip) and
 [V2Fly GeoIP](https://github.com/v2fly/geoip) aggregate third-party datasets;
-respect their attribution and redistribution conditions.
+respect their attribution and redistribution conditions. The V2Fly country IP
+source is CC BY-SA 4.0 with DB-IP Lite data (CC BY 4.0, https://db-ip.com/);
+its current DAT release requires the bounded 32 MiB download allowance.
 
 First publication creates one ordinary Xray geodata resource; all later
 publications/rollbacks update that resource, preserving assignments.
@@ -135,7 +137,8 @@ and a 24h `routing-geo-update-interval`. It takes precedence over any
 manually configured conflicting routing/autorouting header for INCY only.
 Responses containing a generated routing header are private/no-store.
 An explicit shared source overrides legacy per-profile asset URLs in INCY
-output (core cron metadata is removed so it cannot restore another pair),
+output (conflicting core cron metadata is removed so it cannot restore another pair;
+matching per-profile asset metadata is preserved),
 without rewriting their DNS, routing, balancers or outbounds. Managed custom
 profiles with a different dataset instead expand their `geosite:` and
 `geoip:` into exact explicit domain matchers and CIDRs. In automatic mode,

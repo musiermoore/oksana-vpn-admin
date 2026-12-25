@@ -16,10 +16,10 @@ final class GeodataSources
         'roscom-site' => ['name' => 'RoscomVPN GeoSite', 'kind' => 'geosite', 'repo' => 'hydraponique/roscomvpn-geosite', 'asset' => 'geosite.dat', 'license' => 'MIT'],
         'roscom-ip' => ['name' => 'RoscomVPN GeoIP', 'kind' => 'geoip', 'repo' => 'hydraponique/roscomvpn-geoip', 'asset' => 'geoip.dat', 'license' => 'Права на распространение не подтверждены'],
         'community-site' => ['name' => 'V2Fly GeoSite', 'kind' => 'geosite', 'repo' => 'v2fly/domain-list-community', 'asset' => 'dlc.dat', 'license' => 'MIT'],
-        'community-ip' => ['name' => 'V2Fly GeoIP', 'kind' => 'geoip', 'repo' => 'v2fly/geoip', 'asset' => 'geoip.dat', 'license' => 'Требуется проверка атрибуции исходных IP-баз'],
+        'community-ip' => ['name' => 'V2Fly GeoIP', 'kind' => 'geoip', 'repo' => 'v2fly/geoip', 'asset' => 'geoip.dat', 'license' => 'CC-BY-SA-4.0; DB-IP Lite CC-BY-4.0; https://db-ip.com/'],
     ];
 
-    private const MAX_BYTES = 16 * 1024 * 1024;
+    private const MAX_BYTES = 32 * 1024 * 1024;
 
     public function fetch(string $key): array
     {

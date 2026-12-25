@@ -114,8 +114,9 @@ final class IncyGeodataHeaderTest extends TestCase
         $body = json_decode($result->content, true, flags: JSON_THROW_ON_ERROR);
         foreach ($body as $i => $item) {
             $this->assertSame($profiles[$i]['routing'], $item['routing']);
-            $this->assertArrayNotHasKey('geodata', $item);
         }
+        $this->assertSame($profiles[0]['geodata'], $body[0]['geodata']);
+        $this->assertArrayNotHasKey('geodata', $body[1]);
         $uri = new SubscriptionBuildResult('synthetic-uri', 'text/plain', 'txt');
         $out = $service->adapt($uri, $request, null, $selection);
         $this->assertSame('synthetic-uri', $out->content);

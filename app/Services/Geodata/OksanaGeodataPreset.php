@@ -27,7 +27,8 @@ final class OksanaGeodataPreset
             'sources' => [
                 ['key' => 'roscom-site', 'categories' => ''],
                 ['key' => 'roscom-ip', 'categories' => ''],
-                ['key' => 'community-site', 'categories' => 'discord, instagram, facebook, google-play, github, openai, telegram, youtube, netflix, spotify, whatsapp, twitter'],
+                ['key' => 'community-site', 'categories' => 'discord, instagram, facebook, google, google-play, github, openai, telegram, youtube, netflix, spotify, whatsapp, twitter'],
+                ['key' => 'community-ip', 'categories' => 'ru'],
             ],
             'categories' => $categories,
             'auto_update' => false,

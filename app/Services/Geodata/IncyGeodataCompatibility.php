@@ -99,12 +99,14 @@ final class IncyGeodataCompatibility
             if (! $profile instanceof stdClass) {
                 continue;
             }
-            if (! $this->header->matches($profile, $pair)) {
-                $cache = [];
-                $this->expand($profile, $user, $cache, $budget);
+            if ($this->header->matches($profile, $pair)) {
+                // The profile and global header agree, so preserve the per-profile
+                // asset metadata for clients that provision files from JSON.
+                continue;
             }
-            // Explicitly selected subscription assets are authoritative for INCY.
-            // Avoid scheduled core updates restoring a different legacy pair.
+            $cache = [];
+            $this->expand($profile, $user, $cache, $budget);
+            // Do not let a scheduled core update restore a different legacy pair.
             unset($profile->geodata);
         }
         $content = json_encode($profiles, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);

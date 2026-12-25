@@ -7,11 +7,12 @@ namespace Tests\Feature;
 use App\Models\User;
 use App\Models\XrayGeodataBuilder;
 use App\Models\XrayRoutingGeodata;
+use App\Services\Geodata\GeodataSources;
 use App\Services\Geodata\GeodataWire;
 use App\Services\Subscriptions\ConnectJsonProfileSettingsProvider;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -35,6 +36,23 @@ final class GeodataBuilderTest extends TestCase
     {
         File::deleteDirectory($this->directory);
         parent::tearDown();
+    }
+
+    public function test_community_geoip_accepts_a_verified_release_above_sixteen_mib(): void
+    {
+        $bytes = str_repeat('x', 17 * 1024 * 1024);
+        $url = 'https://github.com/v2fly/geoip/releases/download/v1/geoip.dat';
+        Http::fake([
+            'https://api.github.com/repos/v2fly/geoip/releases/latest' => Http::response([
+                'tag_name' => 'v1',
+                'assets' => [['name' => 'geoip.dat', 'size' => strlen($bytes), 'digest' => 'sha256:'.hash('sha256', $bytes)]],
+            ]),
+            $url => Http::response($bytes),
+        ]);
+        $source = app(GeodataSources::class)->fetch('community-ip');
+        $this->assertSame(strlen($bytes), strlen($source['bytes']));
+        $this->assertSame(hash('sha256', $bytes), $source['metadata']['sha256']);
+        $this->assertStringContainsString('CC-BY-SA-4.0', $source['metadata']['license']);
     }
 
     public function test_create_build_publish_and_rollback_preserve_immutable_versions(): void

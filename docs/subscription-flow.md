@@ -322,7 +322,7 @@ Key flags:
 Sync rules:
 
 - Scheduled and manual sync dispatch `SyncVlessExternalSubscriptionJob` through `Bus::dispatch(new SyncVlessExternalSubscriptionJob(...))`.
-- External fetch sends INCY-like client headers so upstream sees a normal client pull.
+- External HTTP subscription fetches and INCY redirect resolution share the INCY client headers. Preview and sync append the configured device `hwid` query parameter when absent, preserving an existing `hwid` and other query parameters. The HTTP client negotiates transport and compression; an existing `If-None-Match` header is retained.
 - JSON sources store the original profile in `vless_external_subscription_configs.json` next to the normalized URI link.
 
 Naming:

@@ -28,18 +28,21 @@ class IncyExternalSubscriptionSyncServiceTest extends TestCase
 
     private const DECODED_SUBSCRIPTION_URL = 'https://c.secu.lat/ssub/339dccc0-7b60-4113-8dd2-b81ce1be2643';
 
+    private const HWID_QUERY = '?hwid=FDF6AEBA-F2D1-1427-A187-825EBAB56056';
+
     protected function setUp(): void
     {
         parent::setUp();
 
         Cache::flush();
+        Http::preventStrayRequests();
     }
 
     public function test_sync_decodes_direct_incy_link_for_subscription_type(): void
     {
         Http::fake([
             self::KEYMAT_URL => Http::response($this->keymatSource()),
-            self::DECODED_SUBSCRIPTION_URL => Http::response(base64_encode(
+            self::DECODED_SUBSCRIPTION_URL.self::HWID_QUERY => Http::response(base64_encode(
                 "vless://uuid-1@de.example.com:443?type=tcp&security=reality#Germany 1\n".
                 "vless://uuid-2@fr.example.com:443?type=tcp&security=reality#France 2\n".
                 "vless://uuid-3@es.example.com:443?type=tcp&security=reality#Spain 3\n"
@@ -57,6 +60,9 @@ class IncyExternalSubscriptionSyncServiceTest extends TestCase
         ]);
 
         $result = app(VlessExternalSubscriptionSyncService::class)->sync($subscription);
+
+        Http::assertSent(fn (Request $request): bool => $request->url() === self::DECODED_SUBSCRIPTION_URL.self::HWID_QUERY
+            && $this->hasIncyClientHeaders($request));
 
         $this->assertCount(2, $result->configs);
         $this->assertSame('Germany 1', $result->configs[0]->name);
@@ -83,7 +89,7 @@ class IncyExternalSubscriptionSyncServiceTest extends TestCase
     public function test_sync_excludes_names_matching_the_exclusion_pattern(): void
     {
         Http::fake([
-            'https://subscription.example.com/list' => Http::response(base64_encode(
+            'https://subscription.example.com/list'.self::HWID_QUERY => Http::response(base64_encode(
                 "vless://uuid-1@de.example.com:443?type=tcp&security=reality#Germany 1\n".
                 "vless://uuid-2@fr.example.com:443?type=tcp&security=reality#France 2\n".
                 "vless://uuid-3@es.example.com:443?type=tcp&security=reality#Spain 3\n"
@@ -110,7 +116,7 @@ class IncyExternalSubscriptionSyncServiceTest extends TestCase
     public function test_sync_sends_incy_client_headers_when_fetching_subscription_url(): void
     {
         Http::fake([
-            'https://subscription.example.com/list' => Http::response(base64_encode(
+            'https://subscription.example.com/list'.self::HWID_QUERY => Http::response(base64_encode(
                 "vless://uuid-headers@headers.example.com:443?type=tcp&security=reality#Headers\n"
             )),
         ]);
@@ -127,9 +133,36 @@ class IncyExternalSubscriptionSyncServiceTest extends TestCase
         app(VlessExternalSubscriptionSyncService::class)->sync($subscription);
 
         Http::assertSent(function (Request $request): bool {
-            return $request->url() === 'https://subscription.example.com/list'
+            return $request->url() === 'https://subscription.example.com/list'.self::HWID_QUERY
                 && $this->hasIncyClientHeaders($request);
         });
+    }
+
+    public function test_preview_preserves_query_parameters_and_existing_hwid(): void
+    {
+        $url = 'https://subscription.example.com/list?token=a%2Bb&filter=one&filter=two';
+        $existing = $url.'&hwid=existing-device';
+        $expected = $url.'&'.ltrim(self::HWID_QUERY, '?');
+        Http::fake([
+            $expected => Http::response('vless://uuid@headers.example.com:443?type=tcp#Added'),
+            $existing => Http::response('vless://uuid@headers.example.com:443?type=tcp#Existing'),
+        ]);
+
+        $service = app(VlessExternalSubscriptionSyncService::class);
+        foreach ([$url => 'Added', $existing => 'Existing'] as $source => $name) {
+            $result = $service->preview([
+                'type' => VlessExternalSubscription::TYPE_SUBSCRIPTION,
+                'source_format' => ExternalSubscriptionSourceFormat::Direct,
+                'source_url' => $source,
+            ]);
+            $this->assertSame($name, $result['filtered'][0]['name']);
+        }
+
+        Http::assertSent(fn (Request $request): bool => $request->url() === $expected
+            && $this->hasIncyClientHeaders($request));
+        Http::assertSent(fn (Request $request): bool => $request->url() === $existing
+            && $this->hasIncyClientHeaders($request));
+        Http::assertSentCount(2);
     }
 
     public function test_sync_stores_original_json_profile_from_json_subscription(): void
@@ -169,7 +202,7 @@ class IncyExternalSubscriptionSyncServiceTest extends TestCase
         ];
 
         Http::fake([
-            'https://subscription.example.com/json' => Http::response(base64_encode(json_encode([$profile], JSON_THROW_ON_ERROR))),
+            'https://subscription.example.com/json'.self::HWID_QUERY => Http::response(base64_encode(json_encode([$profile], JSON_THROW_ON_ERROR))),
         ]);
 
         $subscription = VlessExternalSubscription::query()->create([
@@ -193,10 +226,10 @@ class IncyExternalSubscriptionSyncServiceTest extends TestCase
     {
         Http::fake([
             self::KEYMAT_URL => Http::response($this->keymatSource()),
-            self::REMOTE_INCY_REDIRECT_URL => Http::response(
+            self::REMOTE_INCY_REDIRECT_URL.self::HWID_QUERY => Http::response(
                 '<meta http-equiv="refresh" content="0;url=\''.self::INCY_LINK.'\'" />'
             ),
-            self::DECODED_SUBSCRIPTION_URL => Http::response(base64_encode(
+            self::DECODED_SUBSCRIPTION_URL.self::HWID_QUERY => Http::response(base64_encode(
                 "trojan://secret@de2.example.com:443?security=tls&type=tcp#Germany 2\n"
             )),
         ]);
@@ -217,7 +250,7 @@ class IncyExternalSubscriptionSyncServiceTest extends TestCase
         $this->assertSame('trojan', $result->configs[0]->protocol);
 
         Http::assertSent(function (Request $request): bool {
-            return $request->url() === self::REMOTE_INCY_REDIRECT_URL
+            return $request->url() === self::REMOTE_INCY_REDIRECT_URL.self::HWID_QUERY
                 && $this->hasIncyClientHeaders($request);
         });
     }
@@ -226,7 +259,7 @@ class IncyExternalSubscriptionSyncServiceTest extends TestCase
     {
         Http::fake([
             self::KEYMAT_URL => Http::response('', 500),
-            self::DECODED_SUBSCRIPTION_URL => Http::response(base64_encode(
+            self::DECODED_SUBSCRIPTION_URL.self::HWID_QUERY => Http::response(base64_encode(
                 "vless://uuid-3@fallback.example.com:443?type=tcp&security=reality#Fallback\n"
             )),
         ]);
@@ -272,6 +305,8 @@ class IncyExternalSubscriptionSyncServiceTest extends TestCase
             }
         }
 
-        return true;
+        return $request->header('User-Agent') === ['INCY/2.4.5/macos CFNetwork/3896.200.61 Darwin/27.2.0']
+            && $request->header('x-ver-os') === ['27.2']
+            && $request->hasHeader('If-None-Match');
     }
 }

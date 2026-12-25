@@ -48,7 +48,7 @@ class IncySourceUrlResolver
         $response = Http::withHeaders(ExternalSubscriptionPullHeaders::HEADERS)
             ->timeout(max(5, (int) config('incy.redirect.request_timeout_seconds', 20)))
             ->withoutRedirecting()
-            ->get($sourceUrl);
+            ->get(ExternalSubscriptionPullHeaders::urlWithHwid($sourceUrl));
 
         if (! $response->successful() && ! $response->redirect()) {
             throw new RuntimeException('Не удалось загрузить INCY redirect-страницу.');

@@ -35,7 +35,7 @@ class ExternalSubscriptionGeodataTest extends TestCase
             $this->profile('First', 'first.example', $upstreamGeodata),
             $this->profile('Second', 'second.example'),
         ];
-        Http::fake(['https://subscription.example/json' => Http::response(base64_encode(json_encode($profiles, JSON_THROW_ON_ERROR)))]);
+        Http::fake(['https://subscription.example/json?hwid=*' => Http::response(base64_encode(json_encode($profiles, JSON_THROW_ON_ERROR)))]);
         $selected = XrayRoutingGeodata::query()->create([
             'name' => 'Admin',
             'assets' => [['url' => 'https://admin.example/geosite.dat', 'file' => 'geosite.dat']],
@@ -123,7 +123,7 @@ class ExternalSubscriptionGeodataTest extends TestCase
             'assets' => [['url' => 'https://admin.example/geosite.dat', 'file' => 'geosite.dat']],
             'is_active' => true,
         ]);
-        Http::fake(['https://subscription.example/json' => Http::response('')]);
+        Http::fake(['https://subscription.example/json?hwid=*' => Http::response('')]);
         $this->patch(route('vless-external-subscriptions.update', $subscription), [
             ...$payload,
             'geodata_id' => $resource->id,

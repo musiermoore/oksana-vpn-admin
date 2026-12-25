@@ -217,7 +217,7 @@ class VlessExternalSubscriptionSyncService
     {
         $response = Http::withHeaders(ExternalSubscriptionPullHeaders::HEADERS)
             ->timeout(20)
-            ->get($url);
+            ->get(ExternalSubscriptionPullHeaders::urlWithHwid($url));
 
         if (! $response->successful()) {
             throw new RuntimeException('Не удалось загрузить внешнюю подписку.');

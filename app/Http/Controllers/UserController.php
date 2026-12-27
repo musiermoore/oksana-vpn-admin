@@ -50,7 +50,7 @@ class UserController extends Controller
                 'all' => $getAll,
                 'inactive' => $onlyInactive,
             ],
-            'users' => UserResource::collection($users)->toArray($request),
+            'users' => UserResource::collection($users->loadMissing('latestSubscription'))->toArray($request),
         ]);
     }
 

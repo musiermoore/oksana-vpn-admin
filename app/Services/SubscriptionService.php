@@ -184,7 +184,7 @@ class SubscriptionService
                 ],
             ]);
 
-            $this->syncUserSubscriptionExpiry($user);
+            $this->syncLegacySubscriptionExpiry($user);
 
             return $subscription;
         });
@@ -327,7 +327,7 @@ class SubscriptionService
                 'meta' => $meta,
             ]);
 
-            $this->syncUserSubscriptionExpiry($user);
+            $this->syncLegacySubscriptionExpiry($user);
 
             return $subscription;
         });
@@ -357,7 +357,7 @@ class SubscriptionService
                 ],
             ]);
 
-            $this->syncUserSubscriptionExpiry($user);
+            $this->syncLegacySubscriptionExpiry($user);
 
             return $subscription;
         });
@@ -384,7 +384,7 @@ class SubscriptionService
                 ],
             ]);
 
-            $this->syncUserSubscriptionExpiry($user);
+            $this->syncLegacySubscriptionExpiry($user);
 
             return $subscription;
         });
@@ -433,7 +433,7 @@ class SubscriptionService
             );
 
             if (! $subscription->wasRecentlyCreated) {
-                $this->syncUserSubscriptionExpiry($user);
+                $this->syncLegacySubscriptionExpiry($user);
 
                 return;
             }
@@ -445,7 +445,7 @@ class SubscriptionService
                 'description' => 'Продление подписки',
             ]);
 
-            $this->syncUserSubscriptionExpiry($user);
+            $this->syncLegacySubscriptionExpiry($user);
         });
     }
 
@@ -497,12 +497,12 @@ class SubscriptionService
             $this->promoCodes->complete($user, $redemption, $subscription->transaction_id);
         }
 
-        $this->syncUserSubscriptionExpiry($user);
+        $this->syncLegacySubscriptionExpiry($user);
 
         return $subscription;
     }
 
-    private function syncUserSubscriptionExpiry(User $user): void
+    public function syncLegacySubscriptionExpiry(User $user): void
     {
         $expiresAt = UserSubscription::query()
             ->where('user_id', $user->id)
@@ -511,6 +511,9 @@ class SubscriptionService
         $user->forceFill([
             'subscription_expires_at' => $expiresAt ? Carbon::parse($expiresAt)->endOfDay() : null,
         ])->save();
+
+        $user->unsetRelation('latestSubscription')->unsetRelation('activeSubscription');
+        DB::afterCommit(fn () => app(SubscriptionMetadataService::class)->forgetCache((int) $user->id));
     }
 
     private function resolveNextSubscriptionStartDate(User $user): string

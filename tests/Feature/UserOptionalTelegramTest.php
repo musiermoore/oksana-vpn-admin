@@ -56,7 +56,7 @@ class UserOptionalTelegramTest extends TestCase
             'id' => $user->id,
             'name' => 'Alice Updated',
             'telegram' => null,
-            'subscription_expires_at' => '2026-09-15 23:59:00',
+            'subscription_expires_at' => null,
         ]);
     }
 

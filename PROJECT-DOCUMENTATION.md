@@ -458,3 +458,7 @@ Transactions in the admin UI should expose:
 - When changing scheduled behavior, update `routes/console.php`.
 - When changing `/connect` output, verify WireGuard URI raw output and JSON builders together.
 - Servers are soft-deleted, so include deleted rows only intentionally via `withTrashed()` / `onlyTrashed()`.
+
+### Subscription periods
+
+`user_subscriptions` is authoritative. `subscription_expires_at` in responses is derived from the latest period; the users column remains a temporary automatic mirror. See [subscription flow](docs/subscription-flow.md) for administrator grants and transition rules.

@@ -14,7 +14,13 @@ class UserSubscriptionResource extends JsonResource
             'start_date' => $this->start_date,
             'end_date' => $this->end_date,
             'price' => (float) $this->price,
-            'is_active' => now()->betweenIncluded($this->start_date, $this->end_date),
+            'source' => $this->source,
+            'status' => match (true) {
+                $this->start_date > today()->toDateString() => 'future',
+                $this->end_date < today()->toDateString() => 'expired',
+                default => 'active',
+            },
+            'is_active' => $this->start_date <= today()->toDateString() && $this->end_date >= today()->toDateString(),
             'user' => $this->user ? [
                 'id' => $this->user->id,
                 'full_name' => $this->user->full_name,

@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Http\Resources;
 
 use App\Models\VlessConfig;
@@ -23,7 +25,7 @@ class UserResource extends JsonResource
             'is_free_source_user' => (bool) $this->is_free_source_user,
             'max_devices' => (int) ($this->max_devices ?? 0),
             'traffic_limit_bytes' => (int) ($this->traffic_limit_bytes ?? 0),
-            'subscription_expires_at' => optional($this->subscription_expires_at)?->toAtomString(),
+            'subscription_expires_at' => $this->resource->subscriptionExpiry()?->toAtomString(),
             'full_name' => $this->full_name,
             'approved_transactions_sum_amount' => (float) ($this->approved_transactions_sum_amount ?? 0),
             'payment_amount' => (float) ($this->payment_amount ?? 0),

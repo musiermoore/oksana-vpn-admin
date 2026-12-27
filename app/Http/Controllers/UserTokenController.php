@@ -35,7 +35,7 @@ class UserTokenController extends Controller
 
         return $this->inertia('UserTokens/Create', [
             'submit_url' => route('user-tokens.store'),
-            'users' => UserResource::collection($users)->toArray($request),
+            'users' => UserResource::collection($users->loadMissing('latestSubscription'))->toArray($request),
         ]);
     }
 

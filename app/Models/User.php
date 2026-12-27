@@ -102,8 +102,7 @@ class User extends Authenticatable
     {
         return $this->referrals()
             ->whereNull('users.deleted_at')
-            ->whereNotNull('users.subscription_expires_at')
-            ->where('users.subscription_expires_at', '>=', now());
+            ->whereHas('activeSubscription');
     }
 
     public function referralLinkages(): HasMany
@@ -230,6 +229,13 @@ class User extends Authenticatable
     {
         return $this->hasOne(UserSubscription::class)
             ->ofMany('end_date', 'max');
+    }
+
+    public function subscriptionExpiry(): ?Carbon
+    {
+        $endDate = $this->latestSubscription?->end_date;
+
+        return $endDate === null ? null : Carbon::parse($endDate)->endOfDay();
     }
 
     public function latestActiveOrFutureSubscription(): HasOne

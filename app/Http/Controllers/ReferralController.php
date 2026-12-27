@@ -51,23 +51,24 @@ class ReferralController extends Controller
     public function show(Request $request, User $user)
     {
         $referrals = Referral::query()
-            ->with(['referralUser', 'qualifyingTransaction'])
+            ->with(['referralUser.latestSubscription', 'referralUser.activeSubscription', 'qualifyingTransaction'])
             ->where('referrer_id', $user->id)
             ->orderBy('created_at')
             ->get()
             ->map(function (Referral $referral): array {
                 $referralUser = $referral->referralUser;
+                $expiresAt = $referralUser?->subscriptionExpiry();
                 $isActive = $referralUser !== null
-                    && $referralUser->subscription_expires_at !== null
-                    && $referralUser->subscription_expires_at->isFuture();
+                    && ! $referralUser->trashed()
+                    && $referralUser->hasActiveSubscription();
 
                 return [
                     'id' => $referral->id,
                     'name' => $referralUser?->name,
                     'telegram' => $referralUser?->telegram,
                     'is_active' => $isActive,
-                    'has_subscription' => $referralUser?->subscription_expires_at !== null,
-                    'subscription_expires_at' => optional($referralUser?->subscription_expires_at)?->format('d.m.Y H:i'),
+                    'has_subscription' => $expiresAt !== null,
+                    'subscription_expires_at' => $expiresAt?->format('d.m.Y H:i'),
                     'reward_status' => $referral->reward_status,
                     'reward_percent' => (int) $referral->referrer_reward_percent,
                     'bonus_days' => (int) $referral->invitee_bonus_days,

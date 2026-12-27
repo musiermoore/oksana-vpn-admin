@@ -117,7 +117,7 @@ Route::middleware('auth')->group(function () {
         ->name('users.xray-custom-config-prices.update');
     Route::delete('users/{user}/xray-custom-config-assignments/{assignment}', [UserController::class, 'destroyXrayCustomConfigAssignment'])
         ->name('users.xray-custom-config-assignments.destroy');
-    Route::resource('subscriptions', UserSubscriptionController::class)->only(['index', 'edit', 'update']);
+    Route::resource('subscriptions', UserSubscriptionController::class)->only(['index', 'create', 'store', 'edit', 'update']);
     Route::get('subscription-types', [SubscriptionTypeController::class, 'index'])->name('subscription-types.index');
     Route::get('subscription-types/create', [SubscriptionTypeController::class, 'create'])->name('subscription-types.create');
     Route::post('subscription-types', [SubscriptionTypeController::class, 'store'])->name('subscription-types.store');

@@ -64,7 +64,7 @@ class XrayConfigController extends Controller
             'submit_url' => route('xray-configs.store'),
             'config' => null,
             'selected_user_id' => $request->integer('user_id') ?: null,
-            'users' => UserResource::collection($users)->toArray($request),
+            'users' => UserResource::collection($users->loadMissing('latestSubscription'))->toArray($request),
             'available_inbounds' => $this->getAvailableInbounds($request->user()),
             'groups' => $this->groupOptions(),
         ]);
@@ -96,7 +96,7 @@ class XrayConfigController extends Controller
             'mode' => 'edit',
             'submit_url' => route('xray-configs.update', compact('protocol', 'config')),
             'config' => (new XrayConfigResource($model, $protocol))->toArray($request),
-            'users' => UserResource::collection($users)->toArray($request),
+            'users' => UserResource::collection($users->loadMissing('latestSubscription'))->toArray($request),
             'available_inbounds' => [],
             'groups' => $this->groupOptions(),
         ]);

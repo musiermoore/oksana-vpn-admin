@@ -44,7 +44,7 @@ class ExtraPaymentController extends Controller
 
         return $this->inertia('ExtraPayments/Create', [
             'submit_url' => route('extra-payments.store'),
-            'users' => UserResource::collection($users)->toArray($request),
+            'users' => UserResource::collection($users->loadMissing('latestSubscription'))->toArray($request),
             'current_payments' => CurrentPaymentResource::collection($currentPayments)->toArray($request),
             'active_period_id' => $activePeriodId,
         ]);

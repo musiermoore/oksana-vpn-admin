@@ -4,10 +4,17 @@ import AppLayout from '../../Layouts/AppLayout.vue';
 
 defineOptions({ layout: AppLayout });
 
-defineProps({
+const props = defineProps({
     filters: Object,
     subscriptions: Array,
 });
+
+const pageUrl = (status) => `/subscriptions?${new URLSearchParams({
+    status,
+    ...(props.filters.user_id ? { user_id: props.filters.user_id } : {}),
+})}`;
+const createUrl = props.filters.user_id ? `/subscriptions/create?user_id=${props.filters.user_id}` : '/subscriptions/create';
+const statuses = { active: 'Активна', future: 'Запланирована', expired: 'Истекла' };
 </script>
 
 <template>
@@ -17,13 +24,16 @@ defineProps({
         <div class="page-header">
             <div>
                 <h1>Подписки ({{ subscriptions.length }})</h1>
-                <p>Текущие и завершённые подписки участников.</p>
+                <p>Управление периодами подписок участников.</p>
             </div>
+            <AppButton :href="createUrl">Начислить подписку</AppButton>
         </div>
 
         <div class="tabs">
-            <Link class="chip" :class="{ 'is-active': !filters.old }" href="/subscriptions">Активные</Link>
-            <Link class="chip" :class="{ 'is-active': filters.old }" href="/subscriptions?old=1">Старые</Link>
+            <Link class="chip" :class="{ 'is-active': filters.status === 'active' }" :href="pageUrl('active')">Активные</Link>
+            <Link class="chip" :class="{ 'is-active': filters.status === 'future' }" :href="pageUrl('future')">Запланированные</Link>
+            <Link class="chip" :class="{ 'is-active': filters.status === 'expired' }" :href="pageUrl('expired')">Истекшие</Link>
+            <Link v-if="filters.user_id" class="chip" href="/subscriptions">Все пользователи</Link>
         </div>
     </section>
 
@@ -52,10 +62,10 @@ defineProps({
                     </td>
                     <td>{{ subscription.user?.telegram || '—' }}</td>
                     <td>{{ subscription.start_date }} - {{ subscription.end_date }}</td>
-                    <td>{{ subscription.price }}</td>
+                    <td>{{ subscription.price }}<small v-if="subscription.source === 'admin'"> (Начисление)</small></td>
                     <td>
                         <span class="badge" :class="subscription.is_active ? 'badge--success' : ''">
-                            {{ subscription.is_active ? 'Активна' : 'Истекла' }}
+                            {{ statuses[subscription.status] }}
                         </span>
                     </td>
                     <td>

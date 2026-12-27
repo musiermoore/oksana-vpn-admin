@@ -32,11 +32,13 @@ const submit = () => form.put(props.submit_url);
             <label class="field">
                 <span>Дата начала</span>
                 <AppInput v-model="form.start_date" type="date" required />
+                <small v-if="form.errors.start_date" class="field-error">{{ form.errors.start_date }}</small>
             </label>
 
             <label class="field">
                 <span>Дата окончания</span>
                 <AppInput v-model="form.end_date" type="date" required />
+                <small v-if="form.errors.end_date" class="field-error">{{ form.errors.end_date }}</small>
             </label>
 
             <label class="field">

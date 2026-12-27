@@ -36,22 +36,6 @@ const copySubscriptionLink = async (name, value) => {
     }
 };
 
-const formatDateTimeLocal = (value) => {
-    if (!value) {
-        return '';
-    }
-
-    const date = new Date(value);
-
-    if (Number.isNaN(date.getTime())) {
-        return '';
-    }
-
-    const pad = (part) => String(part).padStart(2, '0');
-
-    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-};
-
 const form = useForm({
     name: props.user?.name ?? '',
     telegram: props.user?.telegram ?? '',
@@ -62,7 +46,6 @@ const form = useForm({
     is_active: props.user?.is_active ?? true,
     max_devices: props.user?.max_devices ?? 10,
     traffic_limit_bytes: props.user?.traffic_limit_bytes ?? 0,
-    subscription_expires_at: formatDateTimeLocal(props.user?.subscription_expires_at),
 });
 
 const submit = () => {
@@ -206,10 +189,11 @@ const setPriceForAssignment = (assignment) => {
                 <AppInput v-model="form.traffic_limit_bytes" type="number" min="0" step="1" />
             </label>
 
-            <label v-if="mode === 'edit'" class="field">
-                <span>Подписка активна до</span>
-                <AppInput v-model="form.subscription_expires_at" type="datetime-local" />
-            </label>
+            <div v-if="mode === 'edit' && !user?.is_free_source_user" class="field">
+                <span>Последний срок подписки</span>
+                <span>{{ user.subscription_expires_at ? new Date(user.subscription_expires_at).toLocaleDateString('ru-RU') : 'Нет подписок' }}</span>
+                <Link :href="`/subscriptions?user_id=${user.id}`">Управление подписками</Link>
+            </div>
 
             <label class="field" style="grid-column: 1 / -1;">
                 <span>Описание</span>
@@ -231,7 +215,7 @@ const setPriceForAssignment = (assignment) => {
     <template v-if="mode === 'edit' && user">
         <details class="page-card stack user-collapsible">
             <summary class="user-collapsible__summary">
-                <div><h2 class="section-title">Конфигурации</h2><p v-if="user.subscription_expires_at">Подписка активна до {{ new Date(user.subscription_expires_at).toLocaleString('ru-RU') }}</p></div>
+                <div><h2 class="section-title">Конфигурации</h2><p v-if="user.subscription_expires_at">Последний срок подписки: {{ new Date(user.subscription_expires_at).toLocaleString('ru-RU') }}</p></div>
                 <span aria-hidden="true">⌄</span>
             </summary>
             <div class="actions"><AppButton href="/configs/create">Создать</AppButton></div>

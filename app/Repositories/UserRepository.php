@@ -86,6 +86,7 @@ class UserRepository
                     ]);
                 },
                 'activeSubscription',
+                'latestSubscription',
             ])
             ->select([
                 'users.id',
@@ -96,7 +97,6 @@ class UserRepository
                 'users.is_admin',
                 'users.referrer_id',
                 'users.referral_accumulated_discount_percent',
-                'users.subscription_expires_at',
             ])
             ->where('telegram_id', trim($telegramId))
             ->tap(fn (Builder $query) => User::applyBillingSummary($query))
@@ -107,6 +107,7 @@ class UserRepository
     {
         return User::query()
             ->with([
+                'latestSubscription',
                 'activeSubscription' => function ($query) {
                     $query->select([
                         'user_subscriptions.id',
@@ -122,7 +123,6 @@ class UserRepository
                 'users.welcome_text_seen_at',
                 'users.referrer_id',
                 'users.referral_accumulated_discount_percent',
-                'users.subscription_expires_at',
             ])
             ->where('telegram_id', trim($telegramId))
             ->where('users.is_active', true)

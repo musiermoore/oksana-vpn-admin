@@ -62,7 +62,7 @@ class ConfigController extends Controller
 
         return $this->inertia('Configs/Create', [
             'submit_url' => route('configs.store'),
-            'users' => UserResource::collection($users)->toArray($request),
+            'users' => UserResource::collection($users->loadMissing('latestSubscription'))->toArray($request),
             'servers' => ServerResource::collection($servers)->toArray($request),
         ]);
     }
@@ -114,7 +114,7 @@ class ConfigController extends Controller
         return $this->inertia('Configs/Edit', [
             'submit_url' => route('configs.update', $config),
             'config' => (new ConfigResource($config))->toArray($request),
-            'users' => UserResource::collection($users)->toArray($request),
+            'users' => UserResource::collection($users->loadMissing('latestSubscription'))->toArray($request),
             'servers' => ServerResource::collection($servers)->toArray($request),
         ]);
     }

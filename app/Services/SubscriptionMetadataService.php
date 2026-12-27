@@ -135,7 +135,7 @@ class SubscriptionMetadataService
         return Cache::remember(
             $this->cacheKey((int) $user->id),
             now()->addSeconds(self::CACHE_TTL_SECONDS),
-            fn () => $this->buildPayload($user->fresh(['activeSubscription']) ?? $user),
+            fn () => $this->buildPayload($user->fresh(['activeSubscription', 'latestSubscription']) ?? $user),
         );
     }
 
@@ -155,7 +155,7 @@ class SubscriptionMetadataService
             'upload' => $traffic['upload'],
             'download' => $traffic['download'],
             'total' => (int) ($user->traffic_limit_bytes ?? 0),
-            'expire' => (int) optional($user->subscription_expires_at)->timestamp,
+            'expire' => (int) $user->subscriptionExpiry()?->timestamp,
             'active_devices' => $activeDevices,
             'max_devices' => (int) ($user->max_devices ?? 0),
             'filename' => $this->buildFilename($user),

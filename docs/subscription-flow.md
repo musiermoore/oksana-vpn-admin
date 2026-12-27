@@ -19,6 +19,12 @@ Key files:
 - [app/Services/SubscriptionService.php](/Users/alexandersustavov/projects/home/wireguard-vpn-app/app/Services/SubscriptionService.php)
 - [app/Console/Commands/DisableConfigsOfOverdueDebtorsCommand.php](/Users/alexandersustavov/projects/home/wireguard-vpn-app/app/Console/Commands/DisableConfigsOfOverdueDebtorsCommand.php)
 
+### Canonical expiry and manual administrative grant
+
+`user_subscriptions` is authoritative for both active access (inclusive start/end dates) and the displayed expiry (end of day of the latest period). The response key `subscription_expires_at` remains unchanged, but is computed rather than read from the users table. The legacy column is retained and automatically mirrored during the transition for rollback compatibility; it cannot be edited in the user form. Both the Laravel and separate Go API use periods for access and expiry. No migration copies unverified legacy dates into access periods.
+
+Administrators can grant 1–3650 days via `/subscriptions/create` with no transaction or balance change. A grant starts today for an expired/missing subscription, or on the day after the last current/future period. Dates are inclusive; source `admin` and the granting administrator ID are recorded. Planned periods appear separately. Date edits reject overlapping periods and both operations reconcile config access and provision missing default configs for active users.
+
 ## 2. Subscription Entry Points
 
 Main scenarios:

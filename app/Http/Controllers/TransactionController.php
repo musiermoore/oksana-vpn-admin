@@ -49,7 +49,7 @@ class TransactionController extends Controller
             'mode' => 'create',
             'submit_url' => route('transactions.store'),
             'transaction' => null,
-            'users' => UserResource::collection($users)->toArray($request),
+            'users' => UserResource::collection($users->loadMissing('latestSubscription'))->toArray($request),
             'types' => TransactionTypeResource::collection($types)->toArray($request),
         ]);
     }
@@ -70,7 +70,7 @@ class TransactionController extends Controller
             'mode' => 'edit',
             'submit_url' => route('transactions.update', $transaction),
             'transaction' => (new TransactionResource($transaction))->toArray($request),
-            'users' => UserResource::collection($users)->toArray($request),
+            'users' => UserResource::collection($users->loadMissing('latestSubscription'))->toArray($request),
             'types' => TransactionTypeResource::collection($types)->toArray($request),
         ]);
     }

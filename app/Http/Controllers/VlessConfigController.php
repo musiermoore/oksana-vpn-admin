@@ -77,7 +77,7 @@ class VlessConfigController extends Controller
             'mode' => 'create',
             'submit_url' => route('vless-configs.store'),
             'config' => null,
-            'users' => UserResource::collection($users)->toArray($request),
+            'users' => UserResource::collection($users->loadMissing('latestSubscription'))->toArray($request),
             'available_inbounds' => $this->getAvailableInbounds(),
             'groups' => $this->configGroupOptions(),
         ]);
@@ -107,7 +107,7 @@ class VlessConfigController extends Controller
             'mode' => 'edit',
             'submit_url' => route('vless-configs.update', $config),
             'config' => (new VlessConfigResource($config))->toArray($request),
-            'users' => UserResource::collection($users)->toArray($request),
+            'users' => UserResource::collection($users->loadMissing('latestSubscription'))->toArray($request),
             'available_inbounds' => [],
             'groups' => $this->configGroupOptions(),
         ]);

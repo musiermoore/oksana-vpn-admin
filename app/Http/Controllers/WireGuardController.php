@@ -36,7 +36,7 @@ class WireGuardController extends Controller
             ],
             'server_time' => now()->format('Y-m-d\TH:i'),
             'servers' => ServerResource::collection($servers)->toArray($request),
-            'users' => UserResource::collection($users)->toArray($request),
+            'users' => UserResource::collection($users->loadMissing('latestSubscription'))->toArray($request),
             'peers' => collect($peers)->map(function (array $peer) {
                 return [
                     'telegram' => $peer['telegram'] ?? null,

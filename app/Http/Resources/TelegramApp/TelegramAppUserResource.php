@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Http\Resources\TelegramApp;
 
 use Illuminate\Http\Request;
@@ -22,7 +24,7 @@ class TelegramAppUserResource extends JsonResource
                 isset($this->has_vless_wl_configs),
                 fn () => (bool) $this->has_vless_wl_configs,
             ),
-            'subscription_expires_at' => optional($this->subscription_expires_at)?->toAtomString(),
+            'subscription_expires_at' => $this->resource->subscriptionExpiry()?->toAtomString(),
             'has_money_for_next_subscription_month' => $this->when(
                 isset($this->has_money_for_next_subscription_month),
                 fn () => (bool) $this->has_money_for_next_subscription_month,

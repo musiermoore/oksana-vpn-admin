@@ -87,6 +87,9 @@ final class PrivateSocialGeodataTest extends TestCase
         $this->assertFalse($profile->include_in_legacy);
         $this->assertTrue($profile->is_active);
         $this->assertSame([$owner->id], $profile->userAssignments()->pluck('user_id')->all());
+        // Saving a subscription composition must not grant the technical account access to this private test.
+        $this->assertTrue(app(\App\Repositories\SubscriptionTypeRepository::class)->assignCustomConfigsToSourceUser([$profile->id]));
+        $this->assertSame([$owner->id], $profile->userAssignments()->pluck('user_id')->all());
         $this->assertSame([$profile->id], $type->items()->where('source_type', SubscriptionTypeItem::SOURCE_XRAY_CUSTOM_CONFIG)->pluck('source_id')->all());
         $this->assertSame([$originalRule->id], $source->siteRoutings()->pluck('xray_routings.id')->all());
         $this->assertTrue($source->fresh()->is_public);
@@ -112,6 +115,8 @@ final class PrivateSocialGeodataTest extends TestCase
 
         $profile->userAssignments()->create(['user_id' => $other->id]);
         $this->get($relative)->assertForbidden();
+        $result = $orderer->build($builder, [], [], $owner, customConfigIds: [$profile->id]);
+        $this->assertSame([], json_decode($result->content, true));
         $profile->userAssignments()->where('user_id', $other->id)->delete();
         $this->travel(8)->days();
         $this->get($relative)->assertForbidden();

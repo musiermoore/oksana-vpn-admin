@@ -47,6 +47,15 @@ final class SubscriptionTypeRepository
     /** @param list<int> $configIds */
     public function assignCustomConfigsToSourceUser(array $configIds, ?int $sourceUserId = null): bool
     {
+        $configIds = XrayCustomConfig::query()
+            ->whereIn('id', $configIds)
+            ->whereDoesntHave('geodataTestGrant')
+            ->pluck('id')->map(fn ($id): int => (int) $id)->all();
+
+        if ($configIds === []) {
+            return true;
+        }
+
         $userId = $sourceUserId === null
             ? User::query()->where('is_health_check_user', true)->value('id')
             : User::query()->freeSourceAccounts()->whereKey($sourceUserId)->value('id');

@@ -46,6 +46,7 @@ final class ConnectJsonProfileOrderer
                 ->orWhere(fn ($private) => $private->where('is_public', false)->where('is_free', false)
                     ->where('include_in_legacy', false)
                     ->whereHas('userAssignments', fn ($assignments) => $assignments->where('user_id', $user->id))
+                    ->whereDoesntHave('userAssignments', fn ($assignments) => $assignments->where('user_id', '!=', $user->id))
                     ->whereHas('geodataTestGrant', fn ($grant) => $grant->where('user_id', $user->id)->where('expires_at', '>', now()))))
             ->ordered()
             ->with(['dnsSettings', 'geodata', 'clientGeodata', 'outboundGroups.fallbackGroup', 'siteRoutings', 'configGroups'])

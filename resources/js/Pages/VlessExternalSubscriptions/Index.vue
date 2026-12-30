@@ -50,6 +50,7 @@ const syncSubscription = (subscription) => {
                     <th>Бесплатная</th>
                     <th>Активна</th>
                     <th>Готова</th>
+                    <th>Health Checker</th>
                     <th>Конфигов</th>
                     <th>Последняя синхронизация</th>
                     <th>Действия</th>
@@ -72,6 +73,7 @@ const syncSubscription = (subscription) => {
                     <td>{{ subscription.is_free ? 'Да' : 'Нет' }}</td>
                     <td>{{ subscription.is_active ? 'Да' : 'Нет' }}</td>
                     <td>{{ subscription.is_ready ? 'Все пользователи' : 'Только администраторы' }}</td>
+                    <td>{{ subscription.health_check_enabled ? 'Включён' : 'Выключен' }}</td>
                     <td>{{ subscription.configs_count ?? 0 }}</td>
                     <td>{{ subscription.last_synced_at || '—' }}</td>
                     <td>

@@ -11,6 +11,8 @@ use App\Models\SubscriptionProfileHealthCheck;
 use App\Models\SubscriptionType;
 use App\Models\User;
 use App\Models\VlessExternalSubscription;
+use App\Models\XrayCustomConfig;
+use App\Services\Subscriptions\SubscriptionTypeBuilderService;
 use App\Services\InboundHealthCheckScheduler;
 use App\Services\SubscriptionHealthExpectation;
 use App\Services\SubscriptionHealthOverview;
@@ -53,6 +55,7 @@ final class AssembledSubscriptionHealthTest extends TestCase
         Queue::fake();
         SubscriptionType::query()->update(['is_active' => false]);
         $selected = $this->source('Germany');
+        $selected->update(['health_check_enabled' => true]);
         $disabled = $this->source('Disabled');
         $unused = $this->source('Unused');
         $type = $this->type('assembled');
@@ -79,7 +82,7 @@ final class AssembledSubscriptionHealthTest extends TestCase
         $row->refresh();
         $this->assertSame('healthy', $row->status);
         $this->assertNotSame($oldToken, $row->run_token);
-        $oldJob = new CheckAssembledSubscriptionProfileJob($type->id, $row->profile_key, $oldToken, 'json-profile', [], []);
+        $oldJob = new CheckAssembledSubscriptionProfileJob($type->id, $row->profile_key, $oldToken, 'json-profile', [], [], []);
         $oldJob->failed(null);
         $this->assertSame('healthy', $row->fresh()->status);
 
@@ -91,6 +94,127 @@ final class AssembledSubscriptionHealthTest extends TestCase
             $job->typeId === $type->id && $job->tests == $override && $job->profileKey === $row->profile_key);
         Queue::assertPushed(CheckAssembledSubscriptionProfileJob::class, fn ($job) =>
             $job->typeId === $uri->id && $job->tests === SubscriptionHealthTests::DEFAULTS);
+    }
+
+    public function test_disabled_external_sources_remain_in_output_but_are_not_probed(): void
+    {
+        Queue::fake();
+        SubscriptionType::query()->update(['is_active' => false]);
+        $enabled = $this->source('Same name');
+        $disabled = $this->source('Same name');
+        $enabled->update(['health_check_enabled' => true]);
+        $this->assertFalse($disabled->fresh()->health_check_enabled);
+
+        $json = $this->type('json-health');
+        $uri = $this->type('uri-health', format: 'uri');
+        $builder = app(SubscriptionTypeBuilderService::class);
+        foreach ([$json, $uri] as $type) {
+            foreach ([$disabled, $enabled] as $order => $source) {
+                $type->items()->create(['source_type' => 'external_subscription', 'source_id' => $source->id, 'sort_order' => $order]);
+            }
+        }
+
+        $jsonOutput = $builder->buildStatic($json->fresh());
+        $uriOutput = $builder->buildStatic($uri->fresh());
+        $this->assertCount(2, json_decode($jsonOutput->content, true));
+        $this->assertCount(2, explode("\n", base64_decode($uriOutput->content)));
+        $this->assertSame([[$disabled->id], [$enabled->id]], $jsonOutput->externalSubscriptionIdsByProfile);
+        $this->assertSame([[$disabled->id], [$enabled->id]], $uriOutput->externalSubscriptionIdsByProfile);
+
+        app(SubscriptionProfileHealthService::class)->check();
+
+        Queue::assertPushed(CheckAssembledSubscriptionProfileJob::class, 2);
+        Queue::assertNotPushed(CheckAssembledSubscriptionProfileJob::class, fn ($job) =>
+            in_array($disabled->id, $job->externalSubscriptionIds, true));
+        $job = Queue::pushed(CheckAssembledSubscriptionProfileJob::class)->first();
+        $enabled->update(['health_check_enabled' => false]);
+        app()->call([$job, 'handle']);
+        $this->assertDatabaseMissing('subscription_profile_health_checks', ['flow' => 'subscription:'.$job->typeId, 'profile_key' => $job->profileKey]);
+
+        Queue::fake();
+        app(SubscriptionProfileHealthService::class)->check();
+        Queue::assertNotPushed(CheckAssembledSubscriptionProfileJob::class);
+        $this->assertSame($jsonOutput->content, $builder->buildStatic($json->fresh())->content);
+        $this->assertSame($uriOutput->content, $builder->buildStatic($uri->fresh())->content);
+    }
+
+    public function test_combined_profile_requires_every_external_source_to_opt_in(): void
+    {
+        Queue::fake();
+        SubscriptionType::query()->update(['is_active' => false]);
+        $enabled = $this->source('Enabled');
+        $disabled = $this->source('Disabled');
+        $enabled->update(['health_check_enabled' => true]);
+
+        $config = XrayCustomConfig::query()->create([
+            'name' => 'Combined', 'slug' => 'combined-health', 'configuration_type' => 'external_subscription',
+            'external_mode' => 'combined', 'output_format' => 'json', 'external_subscription_ids' => [$enabled->id, $disabled->id],
+            'is_active' => true, 'is_public' => true, 'is_free' => true, 'include_in_legacy' => false,
+        ]);
+        $type = $this->type('combined-health');
+        $type->update(['kind' => 'connect_free']);
+        $user = app(\App\Services\HealthCheckUserService::class)->get();
+        $config->userAssignments()->create(['user_id' => $user->id]);
+        $type->items()->create(['source_type' => 'xray_custom_config', 'source_id' => $config->id, 'sort_order' => 0, 'is_free' => true]);
+
+        $builder = app(SubscriptionTypeBuilderService::class);
+        $before = $builder->buildStatic($type->fresh());
+        $this->assertCount(1, json_decode($before->content, true));
+        $this->assertEqualsCanonicalizing([$enabled->id, $disabled->id], $before->externalSubscriptionIdsByProfile[0]);
+        app(SubscriptionProfileHealthService::class)->check();
+        Queue::assertNotPushed(CheckAssembledSubscriptionProfileJob::class);
+
+        $disabled->update(['health_check_enabled' => true]);
+        Queue::fake();
+        app(SubscriptionProfileHealthService::class)->check();
+        Queue::assertPushed(CheckAssembledSubscriptionProfileJob::class, 1);
+        $this->assertSame($before->content, $builder->buildStatic($type->fresh())->content);
+    }
+
+    public function test_token_subscription_per_node_config_preserves_source_identity(): void
+    {
+        Queue::fake();
+        SubscriptionType::query()->update(['is_active' => false]);
+        $enabled = $this->source('Enabled');
+        $disabled = $this->source('Disabled');
+        $enabled->update(['health_check_enabled' => true]);
+
+        foreach (['json', 'uri'] as $format) {
+            $config = XrayCustomConfig::query()->create([
+                'name' => 'Per node '.$format, 'slug' => 'per-node-'.$format, 'configuration_type' => 'external_subscription',
+                'external_mode' => 'per_node', 'output_format' => $format, 'external_subscription_ids' => [$enabled->id, $disabled->id],
+                'is_active' => true, 'is_public' => true, 'is_free' => true, 'include_in_legacy' => false,
+            ]);
+            $type = $this->type('per-node-'.$format, format: $format);
+            $type->update(['requires_user_token' => true]);
+            $type->items()->create(['source_type' => 'xray_custom_config', 'source_id' => $config->id, 'sort_order' => 0, 'is_free' => true]);
+
+            $user = app(\App\Services\HealthCheckUserService::class)->get();
+            $result = app(SubscriptionTypeBuilderService::class)->build($user, $type->fresh());
+            $this->assertEqualsCanonicalizing([[$enabled->id], [$disabled->id]], $result->externalSubscriptionIdsByProfile);
+        }
+
+        app(SubscriptionProfileHealthService::class)->check();
+
+        Queue::assertPushed(CheckAssembledSubscriptionProfileJob::class, 2);
+        Queue::assertNotPushed(CheckAssembledSubscriptionProfileJob::class, fn ($job) =>
+            $job->externalSubscriptionIds !== [$enabled->id]);
+    }
+
+    public function test_pre_upgrade_queued_job_without_source_metadata_is_discarded(): void
+    {
+        $type = $this->type('old-job');
+        $token = fake()->uuid();
+        $key = str_repeat('e', 64);
+        SubscriptionProfileHealthCheck::query()->create([
+            'flow' => 'subscription:'.$type->id, 'profile_key' => $key,
+            'name' => 'Old job', 'status' => 'pending', 'run_token' => $token,
+        ]);
+
+        $job = new CheckAssembledSubscriptionProfileJob($type->id, $key, $token, 'json-profile', [], []);
+        app()->call([$job, 'handle']);
+
+        $this->assertDatabaseMissing('subscription_profile_health_checks', ['profile_key' => $key]);
     }
 
     public function test_scheduler_queues_assembled_check_without_direct_source_probes(): void
@@ -167,7 +291,7 @@ final class AssembledSubscriptionHealthTest extends TestCase
         $job = new CheckAssembledSubscriptionProfileJob($type->id, $key, $token, 'json-profile', [
             'outbounds' => [['tag' => 'direct', 'protocol' => 'freedom', 'settings' => (object) []]],
             'routing' => ['rules' => [['type' => 'field', 'domain' => ['geosite:oksana-test-never-exists'], 'outboundTag' => 'direct']]],
-        ], [['name' => 'Telegram', 'url' => 'https://telegram.org/', 'expectation' => 'open']]);
+        ], [['name' => 'Telegram', 'url' => 'https://telegram.org/', 'expectation' => 'open']], []);
 
         app()->call([$job, 'handle']);
         $row = SubscriptionProfileHealthCheck::query()->where('profile_key', $key)->sole();

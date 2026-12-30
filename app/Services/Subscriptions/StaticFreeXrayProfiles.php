@@ -87,7 +87,7 @@ final class StaticFreeXrayProfiles
         ));
         $profiles = collect($nodes)->map(fn (NormalizedNode $node): array => [
             'order' => $node->sortGroupOrder,
-            'json' => $this->builder->buildForSubscriptionType([$node], $type->kind)->content,
+            'result' => $this->builder->buildForSubscriptionType([$node], $type->kind),
         ]);
 
         foreach ($entries as $entry) {
@@ -102,20 +102,22 @@ final class StaticFreeXrayProfiles
             if ($selectedNodes !== []) {
                 $profiles->push([
                     'order' => $items[$config->id]->sort_order,
-                    'json' => $this->builder->buildForCustomConfig($selectedNodes, $config, $client, $type->kind)->content,
+                    'result' => $this->builder->buildForCustomConfig($selectedNodes, $config, $client, $type->kind),
                 ]);
             }
         }
 
-        $content = $profiles->sortBy('order')
+        $profiles = $profiles->sortBy('order');
+        $content = $profiles
             // Keep nested JSON objects intact: an empty Xray strategy settings object is not a list.
-            ->flatMap(fn (array $entry): array => json_decode($entry['json'], associative: false, flags: JSON_THROW_ON_ERROR))
+            ->flatMap(fn (array $entry): array => json_decode($entry['result']->content, associative: false, flags: JSON_THROW_ON_ERROR))
             ->values()->all();
 
         return new SubscriptionBuildResult(
             content: json_encode($content, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT) ?: '[]',
             contentType: 'application/json; charset=UTF-8',
             fileExtension: 'json',
+            externalSubscriptionIdsByProfile: $profiles->flatMap(fn (array $entry): array => $entry['result']->externalSubscriptionIdsByProfile)->values()->all(),
         );
     }
 

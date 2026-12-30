@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\DTOs\Subscription;
 
 class NormalizedNode
@@ -21,4 +23,12 @@ class NormalizedNode
         public readonly string $sortServerName,
         public readonly array $meta = [],
     ) {}
+
+    /** @return list<int> */
+    public function externalSubscriptionIds(): array
+    {
+        return $this->sourceType === 'external_subscription'
+            ? [(int) ($this->meta['external_subscription_id'] ?? 0)]
+            : [];
+    }
 }

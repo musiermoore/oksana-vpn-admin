@@ -62,6 +62,7 @@ class StoreVlessExternalSubscriptionRequest extends DataFormRequest
             'is_free' => ['required', 'boolean'],
             'is_active' => ['required', 'boolean'],
             'is_ready' => ['required', 'boolean'],
+            'health_check_enabled' => ['required', 'boolean'],
         ];
     }
 
@@ -76,6 +77,9 @@ class StoreVlessExternalSubscriptionRequest extends DataFormRequest
                 : ExternalSubscriptionGeodataSource::Source->value),
             'group_id' => $this->input('group_id') ?: null,
             'fetch_server_id' => $this->input('fetch_server_id') ?: null,
+            'health_check_enabled' => $this->input('health_check_enabled', $subscription instanceof VlessExternalSubscription
+                ? $subscription->health_check_enabled
+                : false),
         ]);
     }
 

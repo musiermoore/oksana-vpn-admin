@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Services\Subscriptions\Builders;
 
 use App\DTOs\Subscription\NormalizedNode;
@@ -22,6 +24,7 @@ class UriBuilder implements SubscriptionBuilder
             content: base64_encode($lines),
             contentType: 'text/plain; charset=UTF-8',
             fileExtension: 'txt',
+            externalSubscriptionIdsByProfile: array_values(array_map(fn (NormalizedNode $node): array => $node->externalSubscriptionIds(), $nodes)),
         );
     }
 

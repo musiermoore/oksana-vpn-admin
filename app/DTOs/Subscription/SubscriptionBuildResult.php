@@ -13,5 +13,7 @@ class SubscriptionBuildResult
         /** @var list<string> */
         public readonly array $warnings = [],
         public readonly ?string $incyRouting = null,
+        /** @var list<list<int>> Internal provenance, aligned with emitted profiles. */
+        public readonly array $externalSubscriptionIdsByProfile = [],
     ) {}
 }

@@ -29,6 +29,7 @@ class VlessExternalSubscriptionData extends Data
         public ?string $subtitle = null,
         public string $geodataSource = ExternalSubscriptionGeodataSource::Source->value,
         public ?int $fetchServerId = null,
+        public bool $healthCheckEnabled = false,
     ) {}
 
     /**
@@ -55,6 +56,7 @@ class VlessExternalSubscriptionData extends Data
             'is_free' => $this->isFree,
             'is_active' => $this->isActive,
             'is_ready' => $this->isReady,
+            'health_check_enabled' => $this->healthCheckEnabled,
         ];
     }
 }

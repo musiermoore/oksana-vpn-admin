@@ -44,6 +44,7 @@ const form = useForm({
     is_free: props.subscription?.is_free ?? false,
     is_active: props.subscription?.is_active ?? true,
     is_ready: props.subscription?.is_ready ?? true,
+    health_check_enabled: props.subscription?.health_check_enabled ?? false,
 });
 
 const preview = ref(null);
@@ -207,6 +208,11 @@ const loadPreview = async () => {
             <label class="field">
                 <span>Активна</span>
                 <AppCheckbox v-model="form.is_active" />
+            </label>
+
+            <label class="field">
+                <span>Health Checker<AppHelpTip text="Проверять соединения через этот источник. Выключение не влияет на выдачу подписки клиентам и синхронизацию." /></span>
+                <AppCheckbox v-model="form.health_check_enabled" />
             </label>
 
             <label class="field">

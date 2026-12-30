@@ -8,6 +8,7 @@ use App\DTOs\Subscription\NormalizedNode;
 use App\Exceptions\XrayProbeFailure;
 use App\Models\SubscriptionProfileHealthCheck;
 use App\Models\SubscriptionType;
+use App\Models\VlessExternalSubscription;
 use App\Services\InboundHealthCheckSettings;
 use App\Services\SubscriptionProfileProbe;
 use Illuminate\Bus\Queueable;
@@ -25,6 +26,10 @@ final class CheckAssembledSubscriptionProfileJob implements ShouldQueue, ShouldB
     public int $tries = 1;
     public int $timeout = 80;
 
+    // Old queued jobs have no provenance and must not connect after this update.
+    /** @var list<int>|null */
+    public ?array $externalSubscriptionIds = null;
+
     public function __construct(
         public readonly int $typeId,
         public readonly string $profileKey,
@@ -32,7 +37,9 @@ final class CheckAssembledSubscriptionProfileJob implements ShouldQueue, ShouldB
         public readonly string $mode,
         public readonly array|NormalizedNode $subject,
         public readonly array $tests,
+        ?array $externalSubscriptionIds = null,
     ) {
+        $this->externalSubscriptionIds = $externalSubscriptionIds;
         $this->onQueue('slow');
     }
 
@@ -46,6 +53,11 @@ final class CheckAssembledSubscriptionProfileJob implements ShouldQueue, ShouldB
     {
         if (! $settings->enabled() || ! SubscriptionType::query()->active()->whereKey($this->typeId)->exists()
             || ! $this->current()->exists()) {
+            return;
+        }
+
+        if (! $this->sourcesEnabled()) {
+            $this->current()->delete();
             return;
         }
 
@@ -65,6 +77,23 @@ final class CheckAssembledSubscriptionProfileJob implements ShouldQueue, ShouldB
             'status' => $result['status'], 'results' => json_encode($result['results'], JSON_THROW_ON_ERROR),
             'error' => $result['error'], 'checked_at' => now(),
         ]);
+    }
+
+    private function sourcesEnabled(): bool
+    {
+        if ($this->externalSubscriptionIds === null) {
+            return false;
+        }
+
+        if ($this->externalSubscriptionIds === []) {
+            return true;
+        }
+
+        return VlessExternalSubscription::query()
+            ->whereIn('id', $this->externalSubscriptionIds)
+            ->where('is_active', true)
+            ->where('health_check_enabled', true)
+            ->count() === count($this->externalSubscriptionIds);
     }
 
     public function failed(?Throwable $exception): void

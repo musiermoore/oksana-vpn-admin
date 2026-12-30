@@ -53,18 +53,17 @@ final class ConnectJsonProfileOrderer
             ->get();
 
         $entries = collect($this->buildBaseProfileEntries($builder, $nodes, $subscriptionType, $includeConfigGroup))
-            ->merge($customConfigs->map(fn (XrayCustomConfig $config): array => [
-                'type' => 'xray_custom_config',
-                'id' => (int) $config->id,
-                'sort_order' => (int) ($customConfigSortOrderById[$config->id] ?? $config->sort_order),
-                'profiles' => json_decode($builder->buildForCustomConfig(
-                    $customNodes,
-                    $config,
-                    $client,
-                    $subscriptionType,
-                    $includeConfigGroup,
-                )->content),
-            ]))
+            ->merge($customConfigs->map(function (XrayCustomConfig $config) use ($builder, $customNodes, $client, $subscriptionType, $includeConfigGroup, $customConfigSortOrderById): array {
+                $result = $builder->buildForCustomConfig($customNodes, $config, $client, $subscriptionType, $includeConfigGroup);
+
+                return [
+                    'type' => 'xray_custom_config',
+                    'id' => (int) $config->id,
+                    'sort_order' => (int) ($customConfigSortOrderById[$config->id] ?? $config->sort_order),
+                    'profiles' => json_decode($result->content),
+                    'source_ids' => $result->externalSubscriptionIdsByProfile,
+                ];
+            }))
             ->filter(fn (array $entry): bool => is_array($entry['profiles']))
             ->sort(fn (array $left, array $right): int => [
                 $left['sort_order'],
@@ -85,6 +84,7 @@ final class ConnectJsonProfileOrderer
             content: json_encode($profiles, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT) ?: '[]',
             contentType: 'application/json; charset=UTF-8',
             fileExtension: 'json',
+            externalSubscriptionIdsByProfile: $entries->flatMap(fn (array $entry): array => $entry['source_ids'])->values()->all(),
         );
     }
 
@@ -107,9 +107,8 @@ final class ConnectJsonProfileOrderer
                     : 'server:'.$node->serverId))
             ->map(function ($group) use ($builder, $subscriptionType, $includeConfigGroup): array {
                 $node = $group->first();
-                $profiles = json_decode(
-                    $builder->buildForSubscriptionType($group->all(), $subscriptionType, $includeConfigGroup)->content,
-                );
+                $result = $builder->buildForSubscriptionType($group->all(), $subscriptionType, $includeConfigGroup);
+                $profiles = json_decode($result->content);
 
                 return [
                     'type' => $node->sourceType === 'external_subscription' ? 'external_subscription' : 'server',
@@ -118,6 +117,7 @@ final class ConnectJsonProfileOrderer
                         : $node->serverId,
                     'sort_order' => $node->sortGroupOrder,
                     'profiles' => is_array($profiles) ? $profiles : [],
+                    'source_ids' => $result->externalSubscriptionIdsByProfile,
                 ];
             })
             ->values()

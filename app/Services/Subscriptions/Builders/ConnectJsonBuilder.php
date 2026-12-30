@@ -44,35 +44,35 @@ class ConnectJsonBuilder implements SubscriptionBuilder
         string $subscriptionType,
         bool $includeConfigGroup = false,
     ): SubscriptionBuildResult {
-        $profiles = collect($nodes)
-            ->map(function (NormalizedNode $node) use ($subscriptionType, $includeConfigGroup): ?array {
-                $profile = $this->buildProfile(
-                    $node,
-                    $this->routingTypeForNode($node, $subscriptionType),
-                    includeConfigGroup: $includeConfigGroup || in_array($subscriptionType, [
-                        XrayRouting::SUBSCRIPTION_CONNECT_V2,
-                        XrayRouting::SUBSCRIPTION_CONNECT_FREE,
-                    ], true),
-                );
+        $profiles = [];
+        $sourceIds = [];
 
-                if ($profile === null) {
-                    return null;
-                }
+        foreach ($nodes as $node) {
+            $profile = $this->buildProfile(
+                $node,
+                $this->routingTypeForNode($node, $subscriptionType),
+                includeConfigGroup: $includeConfigGroup || in_array($subscriptionType, [
+                    XrayRouting::SUBSCRIPTION_CONNECT_V2,
+                    XrayRouting::SUBSCRIPTION_CONNECT_FREE,
+                ], true),
+            );
 
-                $profile = $this->profileNormalizer->normalizeProfile($profile);
+            if ($profile === null) {
+                continue;
+            }
 
-                return $node->sourceType === 'external_subscription'
-                    ? $this->replaceExternalDirectGeodata($profile)
-                    : $profile;
-            })
-            ->filter()
-            ->values()
-            ->all();
+            $profile = $this->profileNormalizer->normalizeProfile($profile);
+            $profiles[] = $node->sourceType === 'external_subscription'
+                ? $this->replaceExternalDirectGeodata($profile)
+                : $profile;
+            $sourceIds[] = $node->externalSubscriptionIds();
+        }
 
         return new SubscriptionBuildResult(
             content: json_encode($profiles, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT) ?: '[]',
             contentType: 'application/json; charset=UTF-8',
             fileExtension: 'json',
+            externalSubscriptionIdsByProfile: $sourceIds,
         );
     }
 
@@ -117,8 +117,11 @@ class ConnectJsonBuilder implements SubscriptionBuilder
             $customConfig->proxy_ids,
         );
 
-        $profiles = collect($nodes)
-            ->map(fn (NormalizedNode $node) => $this->buildProfile(
+        $profiles = [];
+        $sourceIds = [];
+
+        foreach ($nodes as $node) {
+            $profile = $this->buildProfile(
                 $node,
                 $this->routingTypeForNode($node, $subscriptionType),
                 $customConfig,
@@ -127,14 +130,20 @@ class ConnectJsonBuilder implements SubscriptionBuilder
                     XrayRouting::SUBSCRIPTION_CONNECT_V2,
                     XrayRouting::SUBSCRIPTION_CONNECT_FREE,
                 ], true),
-            ))
-            ->filter()
-            ->map(fn (array $profile): array => $this->profileNormalizer->normalizeProfile($profile, $client))
-            ->filter(fn (array $profile): bool => ConfigurationProtocol::matches(
-                ConfigurationProtocol::forJsonProfile($profile), $customConfig->protocols ?? [],
-            ))
-            ->values()
-            ->all();
+            );
+
+            if ($profile === null) {
+                continue;
+            }
+
+            $profile = $this->profileNormalizer->normalizeProfile($profile, $client);
+            if (! ConfigurationProtocol::matches(ConfigurationProtocol::forJsonProfile($profile), $customConfig->protocols ?? [])) {
+                continue;
+            }
+
+            $profiles[] = $profile;
+            $sourceIds[] = $node->externalSubscriptionIds();
+        }
 
         return new SubscriptionBuildResult(
             content: json_encode($profiles, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT) ?: '[]',
@@ -142,6 +151,7 @@ class ConnectJsonBuilder implements SubscriptionBuilder
             fileExtension: 'json',
             warnings: count($profiles) !== count($nodes)
                 ? ['Некоторые узлы не удалось преобразовать в JSON с выбранными протоколами.'] : [],
+            externalSubscriptionIdsByProfile: $sourceIds,
         );
     }
 
@@ -199,6 +209,7 @@ class ConnectJsonBuilder implements SubscriptionBuilder
             content: json_encode([$this->profileNormalizer->normalizeProfile($profile, $client)], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT) ?: '[]',
             contentType: 'application/json; charset=UTF-8',
             fileExtension: 'json',
+            externalSubscriptionIdsByProfile: [collect($groupedNodes)->flatMap(fn (NormalizedNode $node): array => $node->externalSubscriptionIds())->unique()->values()->all()],
         );
     }
 

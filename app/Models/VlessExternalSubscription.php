@@ -37,12 +37,14 @@ class VlessExternalSubscription extends Model
         'is_free',
         'is_active',
         'is_ready',
+        'health_check_enabled',
         'last_synced_at',
         'last_sync_error',
     ];
 
     protected $attributes = [
         'geodata_source' => 'source',
+        'health_check_enabled' => false,
     ];
 
     protected function casts(): array
@@ -54,6 +56,7 @@ class VlessExternalSubscription extends Model
             'is_free' => 'boolean',
             'is_active' => 'boolean',
             'is_ready' => 'boolean',
+            'health_check_enabled' => 'boolean',
             'last_synced_at' => 'datetime',
             'sort_order' => 'integer',
             'fetch_server_id' => 'integer',

@@ -18,7 +18,7 @@ final class AssembledSubscriptionProfiles
         private readonly SubscriptionUriParser $parser,
     ) {}
 
-    /** @return list<array{name:string,group:string,key:string,mode:string,subject:array|NormalizedNode}> */
+    /** @return list<array{name:string,group:string,key:string,mode:string,subject:array|NormalizedNode,external_subscription_ids:list<int>}> */
     public function build(SubscriptionType $type, User $user): array
     {
         $result = $type->requires_user_token ? $this->builder->build($user, $type) : $this->builder->buildStatic($type);
@@ -29,8 +29,13 @@ final class AssembledSubscriptionProfiles
             default => throw new RuntimeException('Формат подписки пока не поддерживается проверкой.'),
         };
 
+        if (count($entries) !== count($result->externalSubscriptionIdsByProfile)) {
+            throw new RuntimeException('Не удалось определить источники профилей для проверки.');
+        }
+
         $occurrences = [];
-        foreach ($entries as &$entry) {
+        foreach ($entries as $index => &$entry) {
+            $entry['external_subscription_ids'] = $result->externalSubscriptionIdsByProfile[$index];
             $identity = $entry['group']."\0".$entry['name'];
             $occurrences[$identity] = ($occurrences[$identity] ?? 0) + 1;
             $entry['key'] = hash('sha256', $identity."\0".$occurrences[$identity]);

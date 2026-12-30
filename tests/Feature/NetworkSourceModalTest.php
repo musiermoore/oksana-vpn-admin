@@ -101,6 +101,14 @@ final class NetworkSourceModalTest extends TestCase
         $this->assertNotNull($source->last_synced_at);
         $this->assertFalse($source->include_in_whitelist);
         $this->assertFalse($source->include_in_connect_v2);
+        $this->assertFalse($source->health_check_enabled);
+        $update = route('vless-external-subscriptions.update', $source);
+        $this->patch($update, [...$payload, 'health_check_enabled' => true])->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertTrue($source->fresh()->health_check_enabled);
+        $this->get(route('vless-external-subscriptions.edit', $source))
+            ->assertInertia(fn (Assert $page) => $page->where('subscription.health_check_enabled', true));
+        $this->patch($update, [...$payload, 'health_check_enabled' => false])->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertFalse($source->fresh()->health_check_enabled);
         $this->get(route('vless-external-subscriptions.create'))
             ->assertInertia(fn (Assert $page) => $page->component('VlessExternalSubscriptions/Form'));
     }

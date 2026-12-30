@@ -35,6 +35,7 @@ class VlessExternalSubscriptionResource extends JsonResource
             'is_free' => (bool) $this->is_free,
             'is_active' => (bool) $this->is_active,
             'is_ready' => (bool) $this->is_ready,
+            'health_check_enabled' => (bool) $this->health_check_enabled,
             'last_synced_at' => optional($this->last_synced_at)?->toAtomString(),
             'last_sync_error' => $this->last_sync_error,
             'configs_count' => $this->when(isset($this->configs_count), (int) $this->configs_count),

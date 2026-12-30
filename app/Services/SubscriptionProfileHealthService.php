@@ -8,6 +8,7 @@ use App\Jobs\CheckAssembledSubscriptionProfileJob;
 use App\Models\SubscriptionProfileHealthCheck;
 use App\Models\SubscriptionType;
 use App\Models\User;
+use App\Models\VlessExternalSubscription;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Throwable;
@@ -54,6 +55,19 @@ final class SubscriptionProfileHealthService
             return;
         }
 
+        $enabledSourceIds = VlessExternalSubscription::query()
+            ->where('is_active', true)
+            ->where('health_check_enabled', true)
+            ->pluck('id')->all();
+        $profiles = array_values(array_filter($profiles, fn (array $profile): bool =>
+            array_diff($profile['external_subscription_ids'], $enabledSourceIds) === []
+        ));
+
+        if ($profiles === []) {
+            $this->recordIssue($flow, 'no-profiles', 'Проверки отключены', 'unknown', 'Health Checker отключён для источников всех профилей.');
+            return;
+        }
+
         DB::transaction(function () use ($profiles, $type, $flow, $token): void {
             SubscriptionProfileHealthCheck::query()->where('flow', $flow)
                 ->whereNotIn('profile_key', array_column($profiles, 'key'))->delete();
@@ -84,6 +98,7 @@ final class SubscriptionProfileHealthService
                 CheckAssembledSubscriptionProfileJob::dispatch(
                     $type->id, $profile['key'], $token, $profile['mode'], $profile['subject'],
                     SubscriptionHealthTests::forProfile($type, $profile['key']),
+                    $profile['external_subscription_ids'],
                 )->afterCommit();
             }
         });
